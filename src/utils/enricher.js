@@ -82,13 +82,16 @@ async function fetchBestMangaUpdatesMatch(title) {
             return cached;
         }
 
-        // Rate Limit Handling
+        // Rate Limit Handling (with synchronous queue reservation to prevent race conditions)
         const now = Date.now();
         const timeSinceLast = now - lastRequestTime;
         if (timeSinceLast < currentDelay) {
-            await delay(currentDelay - timeSinceLast);
+            const delayNeeded = currentDelay - timeSinceLast;
+            lastRequestTime = now + delayNeeded; // Reserve our spot
+            await delay(delayNeeded);
+        } else {
+            lastRequestTime = now;
         }
-        lastRequestTime = Date.now();
 
         const response = await fetch('https://api.mangaupdates.com/v1/series/search', {
             method: 'POST',

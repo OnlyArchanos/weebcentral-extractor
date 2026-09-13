@@ -36,7 +36,7 @@ export async function scrapeSubscriptions(profileUrl, browser) {
       await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     } catch (error) {
       log.scrape('Page load issue, retrying...');
-      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     }
     // Wait for initial load
     await page.waitForTimeout(1000);
@@ -146,6 +146,11 @@ export async function scrapeSubscriptions(profileUrl, browser) {
             hasMore = false;
           }
         }
+        
+        // ADDED: Delay between clicks to prevent WeebCentral/Cloudflare rate limit blocks
+        if (hasMore) {
+          await page.waitForTimeout(1500);
+        }
       }
     }
 
@@ -183,13 +188,6 @@ export async function scrapeSubscriptions(profileUrl, browser) {
         // Remove " cover" suffix
         const cleanTitle = alt.replace(/\s+cover$/i, '').trim();
 
-        // Skip if already found or empty
-        if (foundTitles.has(cleanTitle.toLowerCase()) || !cleanTitle) {
-          return;
-        }
-
-        foundTitles.add(cleanTitle.toLowerCase());
-
         // Get image URL
         const imageUrl = img.src || img.dataset.src || img.getAttribute('data-src');
 
@@ -199,6 +197,16 @@ export async function scrapeSubscriptions(profileUrl, browser) {
         if (linkEl && linkEl.href) {
           link = linkEl.href;
         }
+
+        // Use link as the unique key to prevent deduplicating different series with same titles
+        const uniqueKey = link || cleanTitle.toLowerCase();
+
+        // Skip if already found or empty
+        if (foundTitles.has(uniqueKey) || !cleanTitle) {
+          return;
+        }
+
+        foundTitles.add(uniqueKey);
 
         results.push({
           title: cleanTitle,
