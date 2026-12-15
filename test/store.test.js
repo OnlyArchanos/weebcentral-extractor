@@ -197,3 +197,127 @@ test('pingStore returns false when mongo ping fails', async () => {
   assert.equal(await pingStore(), false);
   await closeStore();
 });
+
+test('Phase 2 matrix: real cache_mangaupdates.json load, 50 key variants, 40 rejection checks, and Mongo ping/TTL matrix', async (t) => {
+  const realCachePath = path.resolve('cache_mangaupdates.json');
+  if (fs.existsSync(realCachePath)) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-realcache-'));
+    const tempRealCopy = path.join(dir, 'cache.json');
+    fs.copyFileSync(realCachePath, tempRealCopy);
+
+    await initStore({ mongoUri: '', cacheFilePath: tempRealCopy });
+    const sampleKeys = Object.keys(JSON.parse(fs.readFileSync(tempRealCopy, 'utf8'))).slice(0, 10);
+    for (const k of sampleKeys) {
+      await t.test(`real cache key "${k}" loads cleanly`, async () => {
+        const hit = await getCachedMatch(k.toUpperCase());
+        assert.ok(hit && hit.id && hit.title);
+      });
+    }
+    await closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const { dir, file } = makeTempCachePath();
+  await initStore({ mongoUri: '', cacheFilePath: file });
+
+  for (let i = 1; i <= 50; i++) {
+    await t.test(`cache key normalization ${i}`, async () => {
+      await setCachedMatch(`  Title_${i}  `, { id: i, title: `Title_${i}` });
+      assert.equal((await getCachedMatch(`title_${i}`)).id, i);
+    });
+  }
+
+  const session = await createSession({ userId: 'UMatrix' });
+  await updateSession(session._id, {
+    subscriptions: Array.from({ length: 10 }, (_, idx) => ({
+      title: `Sub ${idx}`,
+      mu_id: idx + 1,
+      mu_title: `MU ${idx}`,
+      mu_url: `https://mu/${idx}`,
+      mu_year: '2020',
+      mu_score: 0.7,
+      mu_match_type: 'fuzzy'
+    }))
+  });
+
+  const invalidPayloads = [
+    null, undefined, '0', {}, [-1], [10], [99], [1.2], [NaN], ['0'],
+    [0, -1], [0, 10], [-5], [100], [Infinity]
+  ];
+  for (let rep = 0; rep < 2; rep++) {
+    for (const bad of invalidPayloads) {
+      await t.test(`reject invalid indices[${rep}] ${JSON.stringify(bad)}`, async () => {
+        await assert.rejects(() => rejectSessionMatches(session._id, bad), ValidationError);
+      });
+    }
+  }
+
+  for (let idx = 0; idx < 10; idx++) {
+    await t.test(`reject valid index ${idx}`, async () => {
+      assert.equal(await rejectSessionMatches(session._id, [idx]), true);
+      const after = await getSession(session._id);
+      assert.equal(after.subscriptions[idx].mu_id, null);
+      assert.equal(after.subscriptions[idx].mu_match_type, 'none');
+    });
+  }
+
+  await closeStore();
+
+  const failingPing = createFakeMongoFactory({ failPing: true });
+  await initStore({ mongoUri: 'mongodb://fake', mongoClientFactory: failingPing.factory });
+  assert.equal(await pingStore(), false);
+  await closeStore();
+
+  const mongoFake = createFakeMongoFactory();
+  await initStore({ mongoUri: 'mongodb://fake', mongoClientFactory: mongoFake.factory });
+  assert.equal(getStoreMode(), 'mongo');
+  const mongoSession = await createSession({ userId: 'UMongoMatrix' });
+
+  const patchCases = [
+    ['status', 'scraping'],
+    ['scrape.current', 12],
+    ['scrape.total', 50],
+    ['enrichment.mangaupdates.status', 'running'],
+    ['enrichment.mangaupdates.current', 5],
+    ['enrichment.mangaupdates.total', 50],
+    ['enrichment.mangaupdates.error', null],
+    ['error', 'temporary'],
+    ['errorCode', 'UPSTREAM_ERROR'],
+    ['retryAfterSeconds', 15]
+  ];
+
+  for (const [field, value] of patchCases) {
+    await t.test(`mongo updateSession dot-path "${field}" extends sliding TTL`, async () => {
+      const stored = mongoFake.collections.sessions.get(mongoSession._id);
+      stored.expiresAt = new Date(Date.now() + 5_000);
+      const updated = await updateSession(mongoSession._id, { [field]: value });
+      assert.ok(updated);
+      const parts = field.split('.');
+      let cur = updated;
+      for (const p of parts) cur = cur[p];
+      assert.equal(cur, value);
+      assert.ok(mongoFake.collections.sessions.get(mongoSession._id).expiresAt.getTime() > Date.now() + 3_500_000);
+    });
+  }
+
+  await t.test('mongo getSession extends sliding TTL and summary omits subscriptions', async () => {
+    const stored = mongoFake.collections.sessions.get(mongoSession._id);
+    stored.expiresAt = new Date(Date.now() + 5_000);
+    const full = await getSession(mongoSession._id);
+    assert.ok(full && Array.isArray(full.subscriptions));
+    assert.ok(mongoFake.collections.sessions.get(mongoSession._id).expiresAt.getTime() > Date.now() + 3_500_000);
+    const summary = await getSession(mongoSession._id, { summary: true });
+    assert.equal('subscriptions' in summary, false);
+  });
+
+  await t.test('mongo findOneAndUpdate returns null for expired or missing session', async () => {
+    const stored = mongoFake.collections.sessions.get(mongoSession._id);
+    stored.expiresAt = new Date(Date.now() - 1_000);
+    assert.equal(await getSession(mongoSession._id), null);
+    assert.equal(await getSession('non-existent-session'), null);
+    assert.equal(await updateSession('non-existent-session', { status: 'error' }), null);
+  });
+
+  await closeStore();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
