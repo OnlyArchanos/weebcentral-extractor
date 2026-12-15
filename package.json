@@ -4,9 +4,13 @@
   "description": "Extract subscriptions from WeebCentral profiles and export to MangaUpdates format",
   "main": "src/server.js",
   "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
   },
   "keywords": [
     "weebcentral",
@@ -16,6 +20,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "cheerio": "^1.0.0",
     "dotenv": "^17.3.1",
     "express": "^4.22.1",
     "mongodb": "^6.21.0",

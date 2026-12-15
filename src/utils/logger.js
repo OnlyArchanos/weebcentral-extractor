@@ -86,6 +86,9 @@ const log = {
 
     /** Internal server details */
     server: (msg) => { if (isDebug()) console.log(`     [server] ${msg}`); },
+
+    /** Internal HTTP client details */
+    http: (msg) => { if (isDebug()) console.log(`     [http] ${msg}`); }
 };
 
 export default log;
