@@ -24,6 +24,9 @@ export function parseRetryAfter(headerValue, fallbackMs = 60_000) {
   if (/^\d+$/.test(trimmed)) {
     return now + Number(trimmed) * 1000;
   }
+  if (!/[a-z]/i.test(trimmed)) {
+    return now + fallbackMs;
+  }
   const parsed = Date.parse(trimmed);
   if (!Number.isNaN(parsed)) {
     return Math.max(now, parsed);
