@@ -1,11 +1,14 @@
 import { initStore, getCachedMatch, setCachedMatch } from './store.js';
 
-let initialized = false;
-async function ensureInit() {
-  if (!initialized) {
-    initialized = true;
-    await initStore();
+let initPromise = null;
+function ensureInit() {
+  if (!initPromise) {
+    initPromise = initStore().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
+  return initPromise;
 }
 
 export async function initCache() {
