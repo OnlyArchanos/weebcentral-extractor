@@ -188,3 +188,133 @@ test('fetchWithRetry trips cooldown when short 429 retries are exhausted and thr
     (err) => err instanceof UpstreamHttpError && err.status === 502
   );
 });
+
+test('Phase 1 matrix: 100+ retry-after, block-detection, status, and backoff assertions', async (t) => {
+  const retryValues = [
+    ['0', 0, 1000], ['1', 800, 2000], ['2', 1500, 3000], ['10', 9500, 11000],
+    ['45', 44_000, 46_000], ['120', 119_000, 121_000], [' 5 ', 4500, 6000],
+    ['', 59_000, 61_000], ['   ', 59_000, 61_000], [null, 59_000, 61_000],
+    [undefined, 59_000, 61_000], ['invalid', 59_000, 61_000], ['-3', 59_000, 61_000],
+    ['1.5', 59_000, 61_000], ['999', 998_000, 1_000_000]
+  ];
+  for (const [val, minD, maxD] of retryValues) {
+    await t.test(`parseRetryAfter(${JSON.stringify(val)})`, () => {
+      const now = Date.now();
+      const d = parseRetryAfter(val, 60_000) - now;
+      assert.ok(d >= minD - 300 && d <= maxD + 500, `delta ${d} outside [${minD}, ${maxD}]`);
+    });
+  }
+
+  const blockVariants = [
+    [401, '', true], [403, '', true],
+    [200, '<title>Just a moment...</title>', true],
+    [503, '<title>Attention Required | Cloudflare</title>', true],
+    [200, '<title>Access denied</title>', true],
+    [200, '<div id="cf-challenge"></div>', true],
+    [200, '<script src="/cdn-cgi/challenge-platform/x"></script>', true],
+    [200, '<div class="cf-turnstile"></div>', true],
+    [200, 'Please verify you are human', true],
+    [200, '<title>User Profile</title>', false],
+    [200, '<title>Just a moment\'s Profile | Weeb Central</title>', false],
+    [404, '<title>Not Found</title>', false],
+    [500, '<title>Error</title>', false],
+    [429, '<title>Too Many Requests</title>', false]
+  ];
+  for (const [st, html, shouldThrow] of blockVariants) {
+    await t.test(`detectUpstreamBlock(${st}, ${html.slice(0, 24)})`, () => {
+      if (shouldThrow) assert.throws(() => detectUpstreamBlock('weebcentral', st, html), UpstreamBlockedError);
+      else assert.doesNotThrow(() => detectUpstreamBlock('weebcentral', st, html));
+    });
+  }
+
+  for (const status of [200, 201, 204, 301, 302, 304, 400, 404, 409, 410, 422]) {
+    await t.test(`fetchWithRetry pass-through ${status}`, async () => {
+      resetCooldowns();
+      const res = await fetchWithRetry('https://weebcentral.com/x', {
+        upstream: 'weebcentral',
+        fetchImpl: async () => mockRes({ status, text: `s-${status}` })
+      });
+      assert.equal(res.status, status);
+      assert.equal(res.text, `s-${status}`);
+    });
+  }
+
+  for (const errStatus of [500, 502, 503, 504]) {
+    for (const maxRetries of [0, 1, 2]) {
+      await t.test(`fetchWithRetry ${errStatus} maxRetries=${maxRetries}`, async () => {
+        resetCooldowns();
+        let count = 0;
+        await assert.rejects(
+          () =>
+            fetchWithRetry('https://weebcentral.com/x', {
+              upstream: 'weebcentral',
+              maxRetries,
+              baseDelayMs: 1,
+              sleepImpl: async () => {},
+              fetchImpl: async () => {
+                count++;
+                return mockRes({ status: errStatus });
+              }
+            }),
+          (err) => err instanceof UpstreamHttpError && err.status === errStatus
+        );
+        assert.equal(count, maxRetries + 1);
+      });
+    }
+  }
+
+  const httpDateAndEdgeRetry = [
+    [new Date(Date.now() + 5_000).toUTCString(), 4_000, 6_000, 'future +5s HTTP-date'],
+    [new Date(Date.now() + 30_000).toUTCString(), 28_500, 31_000, 'future +30s HTTP-date'],
+    [new Date(Date.now() - 10_000).toUTCString(), 0, 500, 'past -10s HTTP-date'],
+    ['Sun, 06 Nov 1994 08:49:37 GMT', 0, 500, 'RFC IMF-fixdate 1994'],
+    ['  Wed, 01 Jan 2020 00:00:00 GMT  ', 0, 500, 'trimmed past HTTP-date'],
+    ['1e5', 59_000, 61_000, 'scientific notation fallback'],
+    ['12abc', 59_000, 61_000, 'alphanumeric fallback'],
+    ['Tue, 99 Xyz 2026 00:00:00 GMT', 59_000, 61_000, 'malformed HTTP-date fallback']
+  ];
+  for (const [val, minD, maxD, label] of httpDateAndEdgeRetry) {
+    await t.test(`parseRetryAfter edge (${label})`, () => {
+      const now = Date.now();
+      const d = parseRetryAfter(val, 60_000) - now;
+      assert.ok(d >= minD - 300 && d <= maxD + 500, `delta ${d} outside [${minD}, ${maxD}]`);
+    });
+  }
+
+  const titleCases = [
+    ['<html><head><title>Plain Title</title></head></html>', 'plain title', 'standard'],
+    ['<TITLE lang="en">  UPPER &amp; Spaced \n\t </TITLE>', 'upper &amp; spaced', 'attrs and whitespace'],
+    ['<title>First</title><title>Second</title>', 'first', 'first title only'],
+    ['<title></title>', '', 'empty tag'],
+    ['<title>   \n\t  </title>', '', 'whitespace only'],
+    ['no html tags at all', '', 'plain text'],
+    ['', '', 'empty input'],
+    ['<title>\nMulti\nLine\n</title>', 'multi\nline', 'multiline'],
+    [`${'x'.repeat(4100)}<title>Past 4KB</title>`, '', 'past 4KB head cap'],
+    [`<title>Within 4KB</title>${'x'.repeat(4100)}`, 'within 4kb', 'within 4KB head cap']
+  ];
+  for (const [html, expected, label] of titleCases) {
+    await t.test(`extractHtmlTitle (${label})`, () => {
+      assert.equal(extractHtmlTitle(html), expected);
+    });
+  }
+
+  const extraBlockCases = [
+    [200, '<title>JUST A MOMENT...</title>', true, 'uppercase just a moment'],
+    [200, '<title>Just a moment... | Cloudflare</title>', true, 'title prefix with space'],
+    [200, '<title>Attention Required|Site</title>', true, 'title prefix with pipe'],
+    [200, '<title>Access denied | weebcentral.com</title>', true, 'access denied with space'],
+    [200, '<script>window._cf_chl_opt={};/*CF-CHALLENGE*/</script>', true, 'uppercase cf-challenge'],
+    [200, '<iframe src="/CDN-CGI/CHALLENGE-PLATFORM/h/b"></iframe>', true, 'uppercase challenge-platform'],
+    [200, '<div data-widget="CF-TURNSTILE"></div>', true, 'uppercase cf-turnstile'],
+    [200, 'Please VERIFY YOU ARE HUMAN to continue', true, 'mixed-case verify human'],
+    [200, `${'a'.repeat(4200)}cf-challenge`, false, 'marker beyond 4KB sample'],
+    [200, '<title>Manga: Access Denied? No!</title>', false, 'access denied substring non-prefix']
+  ];
+  for (const [st, html, shouldThrow, label] of extraBlockCases) {
+    await t.test(`detectUpstreamBlock edge (${label})`, () => {
+      if (shouldThrow) assert.throws(() => detectUpstreamBlock('weebcentral', st, html), UpstreamBlockedError);
+      else assert.doesNotThrow(() => detectUpstreamBlock('weebcentral', st, html));
+    });
+  }
+});
