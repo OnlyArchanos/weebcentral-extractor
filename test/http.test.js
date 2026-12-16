@@ -9,7 +9,7 @@ import {
   detectUpstreamBlock,
   fetchWithRetry
 } from '../src/utils/http.js';
-import { UpstreamBlockedError, RateLimitError, UpstreamHttpError } from '../src/utils/errors.js';
+import { UpstreamBlockedError, RateLimitError, UpstreamHttpError, OAuthExpiredError } from '../src/utils/errors.js';
 
 const mockRes = ({ status = 200, url = 'https://example.com', headers = {}, text = '' } = {}) => ({
   status,
@@ -317,4 +317,52 @@ test('Phase 1 matrix: 100+ retry-after, block-detection, status, and backoff ass
       else assert.doesNotThrow(() => detectUpstreamBlock('weebcentral', st, html));
     });
   }
+});
+
+test('anilist cooldown tracks resetCooldowns, proactive X-RateLimit-Remaining: 0, and treat401AsAuthError', async () => {
+  tripCooldown('anilist', Date.now() + 20_000);
+  assert.ok(getCooldownRemainingMs('anilist') > 15_000);
+  resetCooldowns();
+  assert.equal(getCooldownRemainingMs('anilist'), 0);
+
+  const futureEpochSec = Math.floor((Date.now() + 30_000) / 1000);
+  const res200 = await fetchWithRetry('https://graphql.anilist.co', {
+    upstream: 'anilist',
+    method: 'POST',
+    fetchImpl: async () =>
+      mockRes({
+        status: 200,
+        headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(futureEpochSec) },
+        text: '{"data":{}}'
+      })
+  });
+  assert.equal(res200.status, 200);
+  assert.ok(getCooldownRemainingMs('anilist') > 20_000);
+
+  await assert.rejects(
+    () => fetchWithRetry('https://graphql.anilist.co', { upstream: 'anilist', fetchImpl: async () => mockRes({ status: 200 }) }),
+    RateLimitError
+  );
+
+  resetCooldowns();
+
+  await assert.rejects(
+    () =>
+      fetchWithRetry('https://graphql.anilist.co', {
+        upstream: 'anilist',
+        treat401AsAuthError: true,
+        fetchImpl: async () => mockRes({ status: 401, text: '{"errors":[{"message":"Invalid token"}]}' })
+      }),
+    OAuthExpiredError
+  );
+
+  await assert.rejects(
+    () =>
+      fetchWithRetry('https://graphql.anilist.co', {
+        upstream: 'anilist',
+        treat401AsAuthError: true,
+        fetchImpl: async () => mockRes({ status: 403, text: 'Forbidden' })
+      }),
+    UpstreamBlockedError
+  );
 });

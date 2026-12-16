@@ -1,9 +1,10 @@
 import log from './logger.js';
-import { UpstreamBlockedError, RateLimitError, UpstreamHttpError } from './errors.js';
+import { UpstreamBlockedError, RateLimitError, UpstreamHttpError, OAuthExpiredError } from './errors.js';
 
 const cooldowns = {
   weebcentral: 0,
-  mangaupdates: 0
+  mangaupdates: 0,
+  anilist: 0
 };
 
 const TITLE_BLOCK_MARKERS = ['just a moment...', 'attention required', 'access denied'];
@@ -108,6 +109,7 @@ export async function fetchWithRetry(url, options = {}) {
     timeoutMs = 15_000,
     maxRetries = 3,
     baseDelayMs = 1_000,
+    treat401AsAuthError = false,
     fetchImpl = globalThis.fetch,
     sleepImpl = defaultDelay
   } = options;
@@ -144,6 +146,21 @@ export async function fetchWithRetry(url, options = {}) {
         continue;
       }
       throw new UpstreamHttpError(upstream, 0, `${upstream} request failed: ${fetchError?.message ?? fetchError}`);
+    }
+
+    if (upstream === 'anilist' && res.headers?.get?.('x-ratelimit-remaining') === '0') {
+      const rawReset = Number(res.headers?.get?.('x-ratelimit-reset'));
+      const resetAtMs =
+        Number.isFinite(rawReset) && rawReset > 0
+          ? rawReset < 1e12
+            ? rawReset * 1000
+            : rawReset
+          : Date.now() + 60_000;
+      tripCooldown('anilist', Math.max(Date.now(), resetAtMs));
+    }
+
+    if (treat401AsAuthError && res.status === 401) {
+      throw new OAuthExpiredError();
     }
 
     detectUpstreamBlock(upstream, res.status, text);
