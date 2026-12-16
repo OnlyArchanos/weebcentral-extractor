@@ -948,5 +948,895 @@
     "image": "https://cdn.mangaupdates.com/image/i515369.jpg",
     "mu_score": 1,
     "mu_match_type": "exact"
+  },
+  "naruto": {
+    "id": 17360452316,
+    "title": "Naruto",
+    "url": "https://www.mangaupdates.com/series/7z3yqqk/naruto",
+    "year": "1999",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i140134.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "bleach": {
+    "id": 70994361491,
+    "title": "Bleach",
+    "url": "https://www.mangaupdates.com/series/wm47jwz/bleach",
+    "year": "2001",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i506265.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "toriko": {
+    "id": 75589595329,
+    "title": "Toriko",
+    "url": "https://www.mangaupdates.com/series/yq43d1d/toriko",
+    "year": "2008",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i322547.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "berserk": {
+    "id": 51239621230,
+    "title": "Berserk",
+    "url": "https://www.mangaupdates.com/series/njeqwry/berserk",
+    "year": "1989",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i501230.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "gantz": {
+    "id": 5186727617,
+    "title": "Gantz",
+    "url": "https://www.mangaupdates.com/series/2ds1kn5/gantz",
+    "year": "2000",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i526239.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "hunter x hunter": {
+    "id": 49449837876,
+    "title": "Hunter x Hunter",
+    "url": "https://www.mangaupdates.com/series/mpt5n3o/hunter-x-hunter",
+    "year": "1998",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i530450.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "soul eater": {
+    "id": 62703903593,
+    "title": "Soul Eater",
+    "url": "https://www.mangaupdates.com/series/st0a9nt/soul-eater",
+    "year": "2003",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i530684.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "sun-ken rock": {
+    "id": 3887145572,
+    "title": "Sun-ken Rock",
+    "url": "https://www.mangaupdates.com/series/1sab0pw/sun-ken-rock",
+    "year": "2006",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i329398.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "zetman": {
+    "id": 72977336805,
+    "title": "Zetman",
+    "url": "https://www.mangaupdates.com/series/xiwtlgl/zetman",
+    "year": "2002",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i236734.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "air gear": {
+    "id": 72857501873,
+    "title": "Air Gear",
+    "url": "https://www.mangaupdates.com/series/xgxh48h/air-gear",
+    "year": "2002",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i532847.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "death note": {
+    "id": 3479935384,
+    "title": "Death Note",
+    "url": "https://www.mangaupdates.com/series/1ljv3bs/death-note",
+    "year": "2003",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i295749.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "fullmetal alchemist": {
+    "id": 19001585632,
+    "title": "Hagane no Renkinjutsushi",
+    "url": "https://www.mangaupdates.com/series/8q91xb4/hagane-no-renkinjutsushi",
+    "year": "2001",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i513279.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "gintama": {
+    "id": 10663654534,
+    "title": "Gintama",
+    "url": "https://www.mangaupdates.com/series/4wcv4hy/gintama",
+    "year": "2003",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i294822.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "akumetsu": {
+    "id": 15113736837,
+    "title": "Akumetsu",
+    "url": "https://www.mangaupdates.com/series/6xybtz9/akumetsu",
+    "year": "2002",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i414134.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "vagabond": {
+    "id": 62774509478,
+    "title": "Vagabond",
+    "url": "https://www.mangaupdates.com/series/su6blie/vagabond",
+    "year": "1998",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i426098.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "high-school dxd": {
+    "id": 76399536865,
+    "title": "High-School DxD",
+    "url": "https://www.mangaupdates.com/series/z3ib7xd/high-school-dxd",
+    "year": "2010",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i297763.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "one-punch man": {
+    "id": 30535847369,
+    "title": "One Punch-Man",
+    "url": "https://www.mangaupdates.com/series/e1096mh/one-punch-man",
+    "year": "2012",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i530468.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "prison school": {
+    "id": 30484654050,
+    "title": "Prison School",
+    "url": "https://www.mangaupdates.com/series/e05rxlu/prison-school",
+    "year": "2011",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i534132.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "baki - son of ogre": {
+    "id": 61797941565,
+    "title": "Hanma Baki",
+    "url": "https://www.mangaupdates.com/series/se0wcvx/hanma-baki",
+    "year": "2006",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i214190.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "black lagoon": {
+    "id": 14063829340,
+    "title": "Black Lagoon",
+    "url": "https://www.mangaupdates.com/series/6gl8o64/black-lagoon",
+    "year": "2002",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i535070.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "20th century boys": {
+    "id": 45334600346,
+    "title": "20 Seiki Shounen",
+    "url": "https://www.mangaupdates.com/series/ktr1ti2/20-seiki-shounen",
+    "year": "1999",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i508562.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "21st century boys": {
+    "id": 64832756793,
+    "title": "21 Seiki Shounen",
+    "url": "https://www.mangaupdates.com/series/ts7qzax/21-seiki-shounen",
+    "year": "2006",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i228312.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "monster": {
+    "id": 72274276213,
+    "title": "Monster",
+    "url": "https://www.mangaupdates.com/series/x7a8kfp/monster",
+    "year": "1994",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i216517.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "holyland": {
+    "id": 30460952514,
+    "title": "Holyland",
+    "url": "https://www.mangaupdates.com/series/dzrnxdu/holyland",
+    "year": "2000",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i402145.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "new grappler baki": {
+    "id": 78248009206,
+    "title": "Baki: New Grappler Baki",
+    "url": "https://www.mangaupdates.com/series/zy2ueba/baki-new-grappler-baki",
+    "year": "1999",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i187269.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "onani master kurosawa": {
+    "id": 52449910192,
+    "title": "Onanie Master Kurosawa",
+    "url": "https://www.mangaupdates.com/series/o3fblps/onanie-master-kurosawa",
+    "year": "2007",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i328677.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "hellsing": {
+    "id": 31591966476,
+    "title": "Hellsing",
+    "url": "https://www.mangaupdates.com/series/eih1hcc/hellsing",
+    "year": "1997",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i528506.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "kingdom": {
+    "id": 4324727424,
+    "title": "Kingdom",
+    "url": "https://www.mangaupdates.com/series/1zitx1c/kingdom",
+    "year": "2006",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i535934.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "usogui": {
+    "id": 31737389677,
+    "title": "Usogui",
+    "url": "https://www.mangaupdates.com/series/ekvmelp/usogui",
+    "year": "2006",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i499878.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "dorohedoro": {
+    "id": 72792030757,
+    "title": "Dorohedoro",
+    "url": "https://www.mangaupdates.com/series/xfuhued/dorohedoro",
+    "year": "2000",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i537415.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "billy bat": {
+    "id": 38738382746,
+    "title": "Billy Bat",
+    "url": "https://www.mangaupdates.com/series/hsntzfe/billy-bat",
+    "year": "2008",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i244169.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "garouden": {
+    "id": 73033666003,
+    "title": "Garouden",
+    "url": "https://www.mangaupdates.com/series/xjucxcj/garouden",
+    "year": "1998",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i282781.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "alice in borderland": {
+    "id": 5792851680,
+    "title": "Imawa no Kuni no Alice",
+    "url": "https://www.mangaupdates.com/series/2nswwyo/imawa-no-kuni-no-alice",
+    "year": "2010",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i245817.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "blame!": {
+    "id": 25614828834,
+    "title": "Blame!",
+    "url": "https://www.mangaupdates.com/series/brmeof6/blame",
+    "year": "1997",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i524783.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "pluto": {
+    "id": 36529479380,
+    "title": "Pluto",
+    "url": "https://www.mangaupdates.com/series/gs4piok/pluto",
+    "year": "2003",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i425031.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "baki the grappler": {
+    "id": 13056829670,
+    "title": "Grappler Baki",
+    "url": "https://www.mangaupdates.com/series/5zxp692/grappler-baki",
+    "year": "1991",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i157048.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "the climber": {
+    "id": 29777637784,
+    "title": "Kokou no Hito",
+    "url": "https://www.mangaupdates.com/series/dogu4d4/kokou-no-hito",
+    "year": "2007",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i518280.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "noragami - stray god": {
+    "id": 7375807293,
+    "title": "Noragami",
+    "url": "https://www.mangaupdates.com/series/3dzd5bx/noragami",
+    "year": "2010",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i442813.png",
+    "mu_score": 0.6666666666666666,
+    "mu_match_type": "fuzzy"
+  },
+  "shamo": {
+    "id": 13138327965,
+    "title": "Shamo",
+    "url": "https://www.mangaupdates.com/series/61a7yql/shamo",
+    "year": "1998",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i231373.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "i am a hero": {
+    "id": 50892522580,
+    "title": "I Am a Hero",
+    "url": "https://www.mangaupdates.com/series/ndo3dqs/i-am-a-hero",
+    "year": "2009",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i531258.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "ajin - demi human": {
+    "id": 21829746904,
+    "title": "Ajin Shoujo Tan",
+    "url": "https://www.mangaupdates.com/series/a10v8ig/ajin-shoujo-tan",
+    "year": "2011",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i145243.jpg",
+    "mu_score": 0.4375,
+    "mu_match_type": "fuzzy"
+  },
+  "ookami no kuchi wolfsmund": {
+    "id": 75357551562,
+    "title": "Ookami no Kuchi: Wolfsmund",
+    "url": "https://www.mangaupdates.com/series/ym9xux6/ookami-no-kuchi-wolfsmund",
+    "year": "2009",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i248970.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "tokyo ghoul": {
+    "id": 26272522291,
+    "title": "Tokyo Ghoul",
+    "url": "https://www.mangaupdates.com/series/c2hzbxv/tokyo-ghoul",
+    "year": "2011",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i208080.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "homunculus": {
+    "id": 16187629177,
+    "title": "Homunculus",
+    "url": "https://www.mangaupdates.com/series/7fpp2m1/homunculus",
+    "year": "2003",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i393645.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "mob psycho 100": {
+    "id": 605012986,
+    "title": "Mob Psycho 100",
+    "url": "https://www.mangaupdates.com/series/0a07j0a/mob-psycho-100",
+    "year": "2012",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i534297.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "goodnight punpun": {
+    "id": 21944750964,
+    "title": "Oyasumi Punpun",
+    "url": "https://www.mangaupdates.com/series/a2xc67o/oyasumi-punpun",
+    "year": "2007",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i347427.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "trigun": {
+    "id": 18243290751,
+    "title": "Trigun",
+    "url": "https://www.mangaupdates.com/series/8dpl18f/trigun",
+    "year": "1995",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i524767.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "baki-dou": {
+    "id": 62195105919,
+    "title": "Baki-Dou",
+    "url": "https://www.mangaupdates.com/series/sklcyv3/baki-dou",
+    "year": "2014",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i293358.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "land of the lustrous": {
+    "id": 23040144902,
+    "title": "Houseki no Kuni",
+    "url": "https://www.mangaupdates.com/series/al1i9l2/houseki-no-kuni",
+    "year": "2012",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i527863.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "tokyo ghoul:re": {
+    "id": 45405144027,
+    "title": "Toukyou Ghoul:re",
+    "url": "https://www.mangaupdates.com/series/kux1tcr/toukyou-ghoul-re",
+    "year": "2014",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i518163.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "baki gaiden - scarface": {
+    "id": 6812734525,
+    "title": "Baki Gaiden - Scarface",
+    "url": "https://www.mangaupdates.com/series/34o4jlp/baki-gaiden-scarface",
+    "year": "2005",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i286386.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "garouden boy": {
+    "id": 59688923791,
+    "title": "Garouden Boy",
+    "url": "https://www.mangaupdates.com/series/rf58scv/garouden-boy",
+    "year": "2003",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i158163.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "rikudou": {
+    "id": 37136789194,
+    "title": "Rikudou",
+    "url": "https://www.mangaupdates.com/series/h26a9xm/rikudou",
+    "year": "2014",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i390142.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "tomodachi game": {
+    "id": 27592706793,
+    "title": "Tomodachi Game",
+    "url": "https://www.mangaupdates.com/series/cobzgtl/tomodachi-game",
+    "year": "2013",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i497244.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "vampire hunter d": {
+    "id": 44611531153,
+    "title": "Vampire Hunter D",
+    "url": "https://www.mangaupdates.com/series/khsjxqp/vampire-hunter-d",
+    "year": "2007",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i526715.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "golden kamuy": {
+    "id": 6279724596,
+    "title": "Golden Kamui",
+    "url": "https://www.mangaupdates.com/series/2vusaic/golden-kamui",
+    "year": "2014",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i424597.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "onepunch-man (one)": {
+    "id": 37830832998,
+    "title": "One Punch-Man (ONE)",
+    "url": "https://www.mangaupdates.com/series/hdni1k6/one-punch-man-one",
+    "year": "2009",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i340055.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "fire punch": {
+    "id": 32334361267,
+    "title": "Fire Punch",
+    "url": "https://www.mangaupdates.com/series/eur1ktv/fire-punch",
+    "year": "2016",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i527509.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "dr. stone": {
+    "id": 372275459,
+    "title": "Dr. Stone",
+    "url": "https://www.mangaupdates.com/series/065n5kz/dr-stone",
+    "year": "2017",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i535298.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "gigant": {
+    "id": 15253689482,
+    "title": "Gigant",
+    "url": "https://www.mangaupdates.com/series/709ni4q/gigant",
+    "year": "2017",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i535205.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "hell's paradise - jigokuraku": {
+    "id": 61508275290,
+    "title": "Jigokuraku (KAKU Yuuji)",
+    "url": "https://www.mangaupdates.com/series/s98fsyi/jigokuraku-kaku-yuuji",
+    "year": "2018",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i523282.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "baki-dou (2018)": {
+    "id": 41496987196,
+    "title": "Baki-Dou (2018)",
+    "url": "https://www.mangaupdates.com/series/j2a8g8s/baki-dou-2018",
+    "year": "2018",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i444982.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "firefighter! daigo of fire company m": {
+    "id": 29758445664,
+    "title": "Megumi no Daigo",
+    "url": "https://www.mangaupdates.com/series/do5ermo/megumi-no-daigo",
+    "year": "1996",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i272766.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "detroit metal city": {
+    "id": 21909722572,
+    "title": "Detroit Metal City",
+    "url": "https://www.mangaupdates.com/series/a2che4s/detroit-metal-city",
+    "year": "2006",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i99060.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "sanctuary": {
+    "id": 49343445305,
+    "title": "Sanctuary",
+    "url": "https://www.mangaupdates.com/series/mo1ta2h/sanctuary",
+    "year": "1990",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i214307.png",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "the fable": {
+    "id": 67109595079,
+    "title": "The Fable",
+    "url": "https://www.mangaupdates.com/series/utvbiyv/the-fable",
+    "year": "2014",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i376142.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "out (mizuta makoto)": {
+    "id": 14946576522,
+    "title": "OUT (MIZUTA Makoto)",
+    "url": "https://www.mangaupdates.com/series/6v6t096/out-mizuta-makoto",
+    "year": "2012",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i505082.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "shangri-la frontier": {
+    "id": 58133898951,
+    "title": "Shangri-La Frontier: Kusoge Hunter, Kami-gee ni Idoman to su",
+    "url": "https://www.mangaupdates.com/series/qpff7if/shangri-la-frontier-kusoge-hunter-kami-gee-ni-idoman-to-su",
+    "year": "2020",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i529658.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "dog nigga": {
+    "id": 75422756686,
+    "title": "Dog Ningen",
+    "url": "https://www.mangaupdates.com/series/yncrfim/dog-ningen",
+    "year": "2020",
+    "type": "OEL",
+    "image": "https://cdn.mangaupdates.com/image/i501856.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "choujin x": {
+    "id": 13486396165,
+    "title": "Choujin X",
+    "url": "https://www.mangaupdates.com/series/671g9vp/choujin-x",
+    "year": "2021",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i535341.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "chainsaw man (color)": {
+    "id": 75336092483,
+    "title": "Chainsaw Man",
+    "url": "https://www.mangaupdates.com/series/ylx5wzn/chainsaw-man",
+    "year": "2018",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i534295.png",
+    "mu_score": 0.6666666666666666,
+    "mu_match_type": "fuzzy"
+  },
+  "the fable - the second contact": {
+    "id": 39802928613,
+    "title": "The Fable: The second contact",
+    "url": "https://www.mangaupdates.com/series/ia9mw9x/the-fable-the-second-contact",
+    "year": "2021",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i434742.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "look back": {
+    "id": 47990996225,
+    "title": "Look Back",
+    "url": "https://www.mangaupdates.com/series/m1olloh/look-back",
+    "year": "1991",
+    "type": "Doujinshi",
+    "image": "https://cdn.mangaupdates.com/image/i158363.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "ginka & glüna": {
+    "id": 54932174811,
+    "title": "Ginka to Gluna",
+    "url": "https://www.mangaupdates.com/series/p8h75cr/ginka-to-gluna",
+    "year": "2022",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i426182.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "goodbye, eri": {
+    "id": 47603342373,
+    "title": "Sayonara Eri",
+    "url": "https://www.mangaupdates.com/series/lv9su1x/sayonara-eri",
+    "year": "2022",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i527501.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "tatsuki fujimoto before chainsaw man": {
+    "id": 5300065649,
+    "title": "Fujimoto Tatsuki Tanpenshuu",
+    "url": "https://www.mangaupdates.com/series/2fnistt/fujimoto-tatsuki-tanpenshuu",
+    "year": "2021",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i377772.jpg",
+    "mu_score": 0.8333333333333334,
+    "mu_match_type": "fuzzy"
+  },
+  "versus": {
+    "id": 14912742075,
+    "title": "Versus",
+    "url": "https://www.mangaupdates.com/series/6umntff/versus",
+    "year": "2022",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i527269.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "kagurabachi": {
+    "id": 60441951323,
+    "title": "Kagurabachi",
+    "url": "https://www.mangaupdates.com/series/rrlks4b/kagurabachi",
+    "year": "2023",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i536550.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "baki rahen": {
+    "id": 37216350840,
+    "title": "Baki Rahen",
+    "url": "https://www.mangaupdates.com/series/h3hnk3c/baki-rahen",
+    "year": "2023",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i514965.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "star: strike it rich": {
+    "id": 64119851920,
+    "title": "Isshou Senkin",
+    "url": "https://www.mangaupdates.com/series/tgfayds/isshou-senkin",
+    "year": "2023",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i534497.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "steel of the celestial shadows": {
+    "id": 24728757903,
+    "title": "Taiyou to Tsuki no Hagane",
+    "url": "https://www.mangaupdates.com/series/bcyv3pr/taiyou-to-tsuki-no-hagane",
+    "year": "2020",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i480928.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "tower dungeon": {
+    "id": 13322012922,
+    "title": "Tower Dungeon",
+    "url": "https://www.mangaupdates.com/series/64bkyyi/tower-dungeon",
+    "year": "2023",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i498506.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "mad (otori yusuke)": {
+    "id": 12794670129,
+    "title": "MAD (OOTORI Yuusuke)",
+    "url": "https://www.mangaupdates.com/series/5vlm6nl/mad-ootori-yuusuke",
+    "year": "2024",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i537547.jpg",
+    "mu_score": 1,
+    "mu_match_type": "fuzzy"
+  },
+  "bug ego": {
+    "id": 37510998173,
+    "title": "Bug Ego",
+    "url": "https://www.mangaupdates.com/series/h8d2vfh/bug-ego",
+    "year": "2023",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i535979.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "kaijin fugeki: kindled spirits": {
+    "id": 10504295092,
+    "title": "Kaijin Fugeki",
+    "url": "https://www.mangaupdates.com/series/4tpzhys/kaijin-fugeki",
+    "year": "2024",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i536504.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "the color of the end - mission in the apocalypse": {
+    "id": 33109235873,
+    "title": "Usuzumi no Hate",
+    "url": "https://www.mangaupdates.com/series/f7kdtwh/usuzumi-no-hate",
+    "year": "2022",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i486353.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "the fable - the third secret": {
+    "id": 23705611351,
+    "title": "The Fable: The third secret",
+    "url": "https://www.mangaupdates.com/series/aw1pis7/the-fable-the-third-secret",
+    "year": "2025",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i525698.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "rai rai rai": {
+    "id": 7126917612,
+    "title": "Rairairai",
+    "url": "https://www.mangaupdates.com/series/39v6kto/rairairai",
+    "year": "2023",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i534276.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
+  },
+  "haha no ai wa mama naranai!": {
+    "id": 879953822,
+    "title": "My Stepmother's Love Isn't Going How I Thought!",
+    "url": "https://www.mangaupdates.com/series/0ejwgpq/my-stepmother-s-love-isn-t-going-how-i-thought",
+    "year": "2025",
+    "type": "Manga",
+    "image": "https://cdn.mangaupdates.com/image/i523695.jpg",
+    "mu_score": 1,
+    "mu_match_type": "exact"
   }
 }
