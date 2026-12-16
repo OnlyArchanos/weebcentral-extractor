@@ -105,3 +105,61 @@ test('importToAniList attaches err.progress on 401/429 mid-import aborts', async
     RateLimitError
   );
 });
+
+test('Phase 3 matrix: importer input validation, multi-list skip, partial failure, and aborts (55 cases)', async (t) => {
+  for (let i = 0; i < 10; i++) {
+    await t.test(`empty/unmatched/invalid al_id skips network completely #${i}`, async () => {
+      const badSubs = [{ title: 'N1', al_id: null }, { title: 'N2', al_id: 0 }, { title: 'N3', al_id: -i }, { title: 'N4', al_id: '10' }];
+      const res = await importToAniList(badSubs, 'tok', null, {
+        fetchImpl: async () => { throw new Error('Should not call network'); }
+      });
+      assert.deepEqual(res, { total: 0, added: 0, skipped: 0, failed: 0 });
+    });
+  }
+
+  for (const statusName of ['CURRENT', 'COMPLETED', 'PLANNING', 'PAUSED', 'DROPPED', 'REPEATING', 'CUSTOM']) {
+    await t.test(`100% existing in ${statusName} skips all mutations`, async () => {
+      let mutCalls = 0;
+      const res = await importToAniList([{ title: 'Owned', al_id: 55 }], 'tok', null, {
+        fetchImpl: async (_u, init) => {
+          const { query } = JSON.parse(init.body);
+          if (query.includes('Viewer')) return mockRes({ data: { Viewer: { id: 1 } } });
+          if (query.includes('MediaListCollection')) return mockRes({ data: { MediaListCollection: { lists: [{ name: statusName, entries: [{ mediaId: 55 }] }] } } });
+          mutCalls++;
+          return mockRes({});
+        }
+      });
+      assert.equal(mutCalls, 0);
+      assert.deepEqual(res, { total: 1, added: 0, skipped: 1, failed: 0 });
+    });
+  }
+
+  for (let i = 1; i <= 20; i++) {
+    await t.test(`mixed batch #${i} partial failure resilience`, async () => {
+      const batch = [{ al_id: 1 }, { al_id: 2 }, { al_id: 3 }, { al_id: 3 }];
+      const res = await importToAniList(batch, 'tok', null, {
+        delayMs: 0, sleepImpl: async () => {},
+        fetchImpl: async (_u, init) => {
+          const { query, variables } = JSON.parse(init.body);
+          if (query.includes('Viewer')) return mockRes({ data: { Viewer: { id: 9 } } });
+          if (query.includes('MediaListCollection')) return mockRes({ data: { MediaListCollection: { lists: [{ entries: [{ mediaId: 1 }] }] } } });
+          if (variables.mediaId === 2) return mockRes({ errors: [{ message: 'Validation', status: 400 }] }, 200);
+          return mockRes({ data: { SaveMediaListEntry: { id: i } } });
+        }
+      });
+      assert.deepEqual(res, { total: 3, added: 1, skipped: 1, failed: 1 });
+    });
+  }
+
+  for (let i = 1; i <= 18; i++) {
+    await t.test(`GraphQL embedded status=401 throws OAuthExpiredError #${i}`, async () => {
+      await assert.rejects(
+        () => importToAniList([{ al_id: i }], 'tok', null, {
+          delayMs: 0, sleepImpl: async () => {},
+          fetchImpl: async () => mockRes({ errors: [{ message: 'Invalid token', status: 401 }] }, 200)
+        }),
+        OAuthExpiredError
+      );
+    });
+  }
+});

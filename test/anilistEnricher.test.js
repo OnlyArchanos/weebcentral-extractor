@@ -122,3 +122,102 @@ test('enrichWithAniList skips al_id !== undefined, preserves mu_* fields, and pr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Phase 3 matrix: AniList enricher scoring, format penalties, idMal tie-breaks, synonyms, and slot pacing (60 cases)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-p3-al-enr-'));
+  try {
+    await store.initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'mu.json') });
+
+    const formatMatrix = [
+      ['Berserk', 'NOVEL', 'MANGA', false, 200],
+      ['ReZero', 'ONE_SHOT', 'MANGA', false, 200],
+      ['Dune Novel', 'NOVEL', 'ONE_SHOT', true, 100]
+    ];
+    for (const [q, f1, f2, expectFirst, _expectedId] of formatMatrix) {
+      await t.test(`format priority ${q} (${f1} vs ${f2})`, async () => {
+        resetAniListEnricherDelay();
+        const hit = await fetchBestAniListMatch(q, {
+          store, sleepImpl: async () => {},
+          fetchImpl: async () => gqlRes([
+            { id: 100, idMal: 10, title: { english: q }, synonyms: [], format: f1 },
+            { id: 200, idMal: 20, title: { english: q }, synonyms: [], format: f2 }
+          ])
+        });
+        assert.equal(hit.id, expectFirst ? 100 : 200);
+      });
+    }
+
+    for (let i = 1; i <= 15; i++) {
+      await t.test(`synonym match variant #${i}`, async () => {
+        const hit = await fetchBestAniListMatch(`Alt Synonym Title ${i}`, {
+          store, sleepImpl: async () => {},
+          fetchImpl: async () => gqlRes([
+            { id: 400 + i, idMal: 800 + i, title: { romaji: `Japanese Name ${i}` }, synonyms: [`Alt Synonym Title ${i}`], format: 'MANGA' }
+          ])
+        });
+        assert.equal(hit.id, 400 + i);
+        assert.equal(hit.al_match_type, 'exact');
+      });
+    }
+
+    for (let i = 1; i <= 10; i++) {
+      await t.test(`idMal tie-break winner #${i}`, async () => {
+        const hit = await fetchBestAniListMatch(`TieSeries ${i}`, {
+          store, sleepImpl: async () => {},
+          fetchImpl: async () => gqlRes([
+            { id: i * 10 + 1, idMal: null, title: { romaji: `TieSeries ${i}` }, format: 'MANGA' },
+            { id: i * 10 + 2, idMal: 5000 + i, title: { romaji: `TieSeries ${i}` }, format: 'MANGA' }
+          ])
+        });
+        assert.equal(hit.id, i * 10 + 2);
+        assert.equal(hit.idMal, 5000 + i);
+      });
+    }
+
+    const edgeInputs = ['', '   ', null, undefined, 123, '東京喰種', '呪術廻戦'];
+    for (const bad of edgeInputs) {
+      await t.test(`safe null on empty/CJK title ${JSON.stringify(bad)}`, async () => {
+        const hit = await fetchBestAniListMatch(bad, {
+          store, sleepImpl: async () => {},
+          fetchImpl: async () => gqlRes([{ id: 1, title: { native: String(bad) }, format: 'MANGA' }])
+        });
+        assert.equal(hit, null);
+      });
+    }
+
+    const malformedPayloads = ['not-json', '{}', '{"data":{}}', '{"data":{"Page":{"media":[]}}}', '{"data":{"Page":{"media":[null]}}}'];
+    for (let i = 0; i < malformedPayloads.length; i++) {
+      await t.test(`malformed GraphQL payload #${i}`, async () => {
+        const hit = await fetchBestAniListMatch(`Malformed ${i}`, {
+          store, sleepImpl: async () => {},
+          fetchImpl: async () => ({ status: 200, ok: true, headers: new Headers(), text: async () => malformedPayloads[i] })
+        });
+        assert.equal(hit, null);
+      });
+    }
+
+    for (let i = 1; i <= 12; i++) {
+      await t.test(`low similarity score < 0.4 rejected #${i}`, async () => {
+        const hit = await fetchBestAniListMatch(`Very Specific Unique Query ${i}`, {
+          store, sleepImpl: async () => {},
+          fetchImpl: async () => gqlRes([{ id: 900 + i, title: { english: 'Completely Unrelated Romance Drama' }, format: 'MANGA' }])
+        });
+        assert.equal(hit, null);
+      });
+    }
+
+    for (let i = 1; i <= 8; i++) {
+      await t.test(`cache hit skips fetch #${i}`, async () => {
+        await store.setCachedMatch(`CachedAL ${i}`, { id: 700 + i, idMal: 900 + i, title: `CachedAL ${i}`, al_score: 1, al_match_type: 'exact' }, 'anilist');
+        const hit = await fetchBestAniListMatch(`CachedAL ${i}`, {
+          store,
+          fetchImpl: async () => { throw new Error('Should use al_cache'); }
+        });
+        assert.equal(hit.id, 700 + i);
+      });
+    }
+  } finally {
+    await store.closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

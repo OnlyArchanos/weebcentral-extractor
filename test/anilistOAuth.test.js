@@ -66,3 +66,52 @@ test('exchangeCodeForToken handles success, error statuses, invalid JSON, and ne
     UpstreamHttpError
   );
 });
+
+test('Phase 3 matrix: OAuth config matrix, URL encoding, CSRF entropy & error responses (30 cases)', async (t) => {
+  const cfgCases = [
+    [{}, false],
+    [{ ANILIST_CLIENT_ID: '1' }, false],
+    [{ ANILIST_CLIENT_ID: '1', ANILIST_CLIENT_SECRET: '2' }, false],
+    [{ ANILIST_CLIENT_ID: '1', ANILIST_CLIENT_SECRET: '2', ANILIST_REDIRECT_URI: '' }, false],
+    [ENV, true]
+  ];
+  for (let i = 0; i < cfgCases.length; i++) {
+    await t.test(`config check #${i}`, () => {
+      assert.equal(isAniListOAuthConfigured(cfgCases[i][0]), cfgCases[i][1]);
+    });
+  }
+
+  const seen = new Set();
+  for (let i = 1; i <= 10; i++) {
+    await t.test(`48-char CSRF state unique #${i}`, () => {
+      const st = generateOAuthState();
+      assert.match(st, /^[0-9a-f]{48}$/);
+      assert.equal(seen.has(st), false);
+      seen.add(st);
+    });
+  }
+
+  for (const status of [400, 401, 403, 404, 500, 502, 503]) {
+    await t.test(`exchangeCodeForToken rejects HTTP ${status}`, async () => {
+      await assert.rejects(
+        () => exchangeCodeForToken('c', { env: ENV, fetchImpl: async () => ({ ok: false, status, text: async () => '{"message":"err"}' }) }),
+        UpstreamHttpError
+      );
+    });
+  }
+
+  for (const badBody of ['', 'not-json', '{"expires_in":10}', '{"access_token":""}']) {
+    await t.test(`exchangeCodeForToken rejects bad payload ${JSON.stringify(badBody)}`, async () => {
+      await assert.rejects(
+        () => exchangeCodeForToken('c', { env: ENV, fetchImpl: async () => ({ ok: true, status: 200, text: async () => badBody }) }),
+        UpstreamHttpError
+      );
+    });
+  }
+
+  for (const badCode of ['', null, undefined, 123]) {
+    await t.test(`exchangeCodeForToken rejects bad code ${JSON.stringify(badCode)}`, async () => {
+      await assert.rejects(() => exchangeCodeForToken(badCode, { env: ENV }), ValidationError);
+    });
+  }
+});
