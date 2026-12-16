@@ -8,32 +8,122 @@ import { ValidationError } from './errors.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_CACHE_FILE = path.join(__dirname, '../../cache_mangaupdates.json');
+const DEFAULT_MU_CACHE_FILE = path.join(__dirname, '../../cache_mangaupdates.json');
+const DEFAULT_AL_CACHE_FILE = path.join(__dirname, '../../cache_anilist.json');
 
 export const SESSION_TTL_MS = 3_600_000;
 const MEMORY_SWEEP_MS = 600_000;
 const CACHE_DEBOUNCE_MS = 2_000;
+const VALID_TARGETS = new Set(['mangaupdates', 'anilist']);
 
 let mode = 'memory';
 let dbClient = null;
 let db = null;
-let cacheCol = null;
+let muCacheCol = null;
+let alCacheCol = null;
 let sessionsCol = null;
 
-let localCache = new Map();
 let memorySessions = new Map();
-let resolvedCachePath = DEFAULT_CACHE_FILE;
-let cacheDirty = false;
-let cacheVersion = 0;
-let flushTimer = null;
 let sweepTimer = null;
-let writeChain = Promise.resolve();
+let muBackend = null;
+let alBackend = null;
 
-/**
- * Normalize a manga title key for cache lookup and storage.
- */
+/** Normalize a manga title key for cache lookup and storage. */
 export function normalizeCacheKey(key) {
   return String(key).toLowerCase().trim();
+}
+
+function validateTarget(target = 'mangaupdates') {
+  if (!VALID_TARGETS.has(target)) {
+    throw new ValidationError(`Invalid cache/enrichment target: ${target}`);
+  }
+  return target;
+}
+
+function createFileCacheBackend(filePath, label) {
+  let map = new Map();
+  let dirty = false;
+  let version = 0;
+  let flushTimer = null;
+  let writeChain = Promise.resolve();
+
+  const flushAsync = () => {
+    if (!dirty) return writeChain;
+    const targetVersion = version;
+    const payload = JSON.stringify(Object.fromEntries(map), null, 2);
+    const tmpPath = `${filePath}.${process.pid}.${label}.tmp`;
+    writeChain = writeChain
+      .then(async () => {
+        await fs.promises.writeFile(tmpPath, payload, 'utf8');
+        await fs.promises.rename(tmpPath, filePath);
+        if (version === targetVersion) {
+          dirty = false;
+        }
+      })
+      .catch((err) => {
+        log.error(`Failed to flush local ${label} cache: ${err.message}`);
+      });
+    return writeChain;
+  };
+
+  const flushSync = () => {
+    if (!dirty) return;
+    try {
+      const payload = JSON.stringify(Object.fromEntries(map), null, 2);
+      const tmpPath = `${filePath}.${process.pid}.${label}.tmp`;
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      fs.renameSync(tmpPath, filePath);
+      dirty = false;
+    } catch (err) {
+      log.error(`Failed synchronous ${label} cache flush: ${err.message}`);
+    }
+  };
+
+  const scheduleFlush = () => {
+    dirty = true;
+    if (flushTimer) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      flushAsync();
+    }, CACHE_DEBOUNCE_MS);
+    flushTimer.unref();
+  };
+
+  return {
+    loadSync() {
+      map = new Map();
+      dirty = false;
+      version = 0;
+      try {
+        if (fs.existsSync(filePath)) {
+          const raw = fs.readFileSync(filePath, 'utf8');
+          map = new Map(Object.entries(JSON.parse(raw)));
+          log.cache(`Loaded ${map.size} cached ${label} titles from disk`);
+        }
+      } catch (err) {
+        log.error(`Failed to read local ${label} cache file: ${err.message}`);
+      }
+    },
+    get(k) {
+      return map.get(k) || null;
+    },
+    set(k, v) {
+      map.set(k, v);
+      version++;
+      scheduleFlush();
+    },
+    flushAsync,
+    async close(shouldFlushSync) {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      await writeChain;
+      if (shouldFlushSync) {
+        flushSync();
+      }
+    }
+  };
 }
 
 function applyDotPatch(target, patch) {
@@ -60,7 +150,22 @@ function formatSessionResponse(doc, summary) {
     userId: doc.userId,
     status: doc.status,
     scrape: doc.scrape,
-    enrichment: doc.enrichment,
+    enrichment: {
+      mangaupdates: doc.enrichment?.mangaupdates || { status: 'idle', current: 0, total: 0, error: null },
+      anilist: doc.enrichment?.anilist || { status: 'idle', current: 0, total: 0, error: null }
+    },
+    import: {
+      anilist: doc.import?.anilist || {
+        status: 'idle',
+        current: 0,
+        total: 0,
+        added: 0,
+        skipped: 0,
+        failed: 0,
+        error: null
+      }
+    },
+    anilistConnected: Boolean(doc.oauth?.anilistToken),
     error: doc.error,
     errorCode: doc.errorCode,
     retryAfterSeconds: doc.retryAfterSeconds,
@@ -69,54 +174,26 @@ function formatSessionResponse(doc, summary) {
   return summary ? base : { ...base, subscriptions: doc.subscriptions };
 }
 
-function scheduleCacheFlush() {
-  cacheDirty = true;
-  if (flushTimer) return;
-  flushTimer = setTimeout(() => {
-    flushTimer = null;
-    flushCacheToDisk();
-  }, CACHE_DEBOUNCE_MS);
-  flushTimer.unref();
-}
-
-/**
- * Flush dirty local cache entries to disk asynchronously, clearing `cacheDirty` only if no newer writes occurred.
- */
-export function flushCacheToDisk() {
-  if (!cacheDirty) return writeChain;
-  const targetVersion = cacheVersion;
-  const payload = JSON.stringify(Object.fromEntries(localCache), null, 2);
-  const tmpPath = `${resolvedCachePath}.${process.pid}.tmp`;
-  writeChain = writeChain
-    .then(async () => {
-      await fs.promises.writeFile(tmpPath, payload, 'utf8');
-      await fs.promises.rename(tmpPath, resolvedCachePath);
-      if (cacheVersion === targetVersion) {
-        cacheDirty = false;
-      }
-    })
-    .catch((err) => {
-      log.error(`Failed to flush local cache: ${err.message}`);
-    });
-  return writeChain;
-}
-
-function flushCacheSync() {
-  if (!cacheDirty) return;
-  try {
-    const payload = JSON.stringify(Object.fromEntries(localCache), null, 2);
-    const tmpPath = `${resolvedCachePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, payload, 'utf8');
-    fs.renameSync(tmpPath, resolvedCachePath);
-    cacheDirty = false;
-  } catch (err) {
-    log.error(`Failed synchronous cache flush: ${err.message}`);
+/** Flush dirty local cache file(s) to disk asynchronously. */
+export async function flushCacheToDisk(target) {
+  if (target === 'mangaupdates') {
+    if (muBackend) await muBackend.flushAsync();
+    return;
   }
+  if (target === 'anilist') {
+    if (alBackend) await alBackend.flushAsync();
+    return;
+  }
+  if (target !== undefined && target !== 'all') {
+    validateTarget(target);
+  }
+  await Promise.all([
+    muBackend ? muBackend.flushAsync() : Promise.resolve(),
+    alBackend ? alBackend.flushAsync() : Promise.resolve()
+  ]);
 }
 
-/**
- * Remove expired in-memory sessions as of `nowMs` and return the count removed.
- */
+/** Remove expired in-memory sessions as of `nowMs` and return the count removed. */
 export function sweepExpiredMemorySessions(nowMs = Date.now()) {
   let removed = 0;
   for (const [id, doc] of memorySessions.entries()) {
@@ -133,15 +210,21 @@ export function sweepExpiredMemorySessions(nowMs = Date.now()) {
  */
 export async function initStore({
   mongoUri = process.env.MONGODB_URI,
-  cacheFilePath = DEFAULT_CACHE_FILE,
+  cacheFilePath = DEFAULT_MU_CACHE_FILE,
+  anilistCacheFilePath,
   mongoClientFactory = (uri) => new MongoClient(uri)
 } = {}) {
   await closeStore();
-  resolvedCachePath = cacheFilePath;
-  localCache = new Map();
+
+  const resolvedAlCachePath =
+    anilistCacheFilePath ??
+    (cacheFilePath === DEFAULT_MU_CACHE_FILE
+      ? DEFAULT_AL_CACHE_FILE
+      : path.join(path.dirname(cacheFilePath), 'cache_anilist.json'));
+
+  muBackend = createFileCacheBackend(cacheFilePath, 'mu');
+  alBackend = createFileCacheBackend(resolvedAlCachePath, 'al');
   memorySessions = new Map();
-  cacheDirty = false;
-  cacheVersion = 0;
 
   if (mongoUri) {
     try {
@@ -149,9 +232,11 @@ export async function initStore({
       dbClient = mongoClientFactory(mongoUri);
       await dbClient.connect();
       db = dbClient.db();
-      cacheCol = db.collection('mu_cache');
+      muCacheCol = db.collection('mu_cache');
+      alCacheCol = db.collection('al_cache');
       sessionsCol = db.collection('sessions');
       await sessionsCol.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+      await sessionsCol.createIndex({ 'oauth.anilistState': 1 }, { sparse: true });
       mode = 'mongo';
       log.ok('Connected to MongoDB store');
       return mode;
@@ -162,62 +247,47 @@ export async function initStore({
         dbClient = null;
       }
       db = null;
-      cacheCol = null;
+      muCacheCol = null;
+      alCacheCol = null;
       sessionsCol = null;
     }
   }
 
   mode = 'memory';
-  try {
-    if (fs.existsSync(resolvedCachePath)) {
-      const raw = fs.readFileSync(resolvedCachePath, 'utf8');
-      localCache = new Map(Object.entries(JSON.parse(raw)));
-      log.cache(`Loaded ${localCache.size} cached titles from disk`);
-    }
-  } catch (err) {
-    log.error(`Failed to read local cache file: ${err.message}`);
-  }
+  muBackend.loadSync();
+  alBackend.loadSync();
 
   sweepTimer = setInterval(() => sweepExpiredMemorySessions(), MEMORY_SWEEP_MS);
   sweepTimer.unref();
   return mode;
 }
 
-/**
- * Clear active timers, flush pending local cache writes, and close any MongoDB client.
- */
+/** Clear active timers, flush pending local cache writes, and close any MongoDB client. */
 export async function closeStore() {
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
   if (sweepTimer) {
     clearInterval(sweepTimer);
     sweepTimer = null;
   }
-  await writeChain;
-  if (mode === 'memory') {
-    flushCacheSync();
-  }
+  const flushSyncFlag = mode === 'memory';
+  if (muBackend) await muBackend.close(flushSyncFlag);
+  if (alBackend) await alBackend.close(flushSyncFlag);
+
   if (dbClient) {
     await dbClient.close().catch(() => {});
     dbClient = null;
     db = null;
-    cacheCol = null;
+    muCacheCol = null;
+    alCacheCol = null;
     sessionsCol = null;
   }
 }
 
-/**
- * Return the active store mode ('mongo' or 'memory').
- */
+/** Return the active store mode ('mongo' or 'memory'). */
 export function getStoreMode() {
   return mode;
 }
 
-/**
- * Check store connectivity (always true in memory mode; pings MongoDB in mongo mode).
- */
+/** Check store connectivity (always true in memory mode; pings MongoDB in mongo mode). */
 export async function pingStore() {
   if (mode === 'memory') return true;
   if (!db) return false;
@@ -229,39 +299,41 @@ export async function pingStore() {
   }
 }
 
-/**
- * Retrieve a cached MangaUpdates match for the given title key, or null if missing.
- */
-export async function getCachedMatch(key) {
+/** Retrieve a cached match for the given title key and target, or null if missing. */
+export async function getCachedMatch(key, target = 'mangaupdates') {
+  const validTarget = validateTarget(target);
   const k = normalizeCacheKey(key);
-  if (mode === 'mongo' && cacheCol) {
-    const doc = await cacheCol.findOne({ _id: k });
-    return doc ? doc.value : null;
+  if (mode === 'mongo') {
+    const col = validTarget === 'anilist' ? alCacheCol : muCacheCol;
+    if (col) {
+      const doc = await col.findOne({ _id: k });
+      return doc ? doc.value : null;
+    }
   }
-  return localCache.get(k) || null;
+  const backend = validTarget === 'anilist' ? alBackend : muBackend;
+  return backend ? backend.get(k) : null;
 }
 
-/**
- * Persist a MangaUpdates match for the given title key in the active store.
- */
-export async function setCachedMatch(key, value) {
+/** Persist a match for the given title key and target in the active store. */
+export async function setCachedMatch(key, value, target = 'mangaupdates') {
+  const validTarget = validateTarget(target);
   const k = normalizeCacheKey(key);
-  if (mode === 'mongo' && cacheCol) {
-    await cacheCol.updateOne(
-      { _id: k },
-      { $set: { value, updatedAt: new Date() } },
-      { upsert: true }
-    );
-    return;
+  if (mode === 'mongo') {
+    const col = validTarget === 'anilist' ? alCacheCol : muCacheCol;
+    if (col) {
+      await col.updateOne(
+        { _id: k },
+        { $set: { value, updatedAt: new Date() } },
+        { upsert: true }
+      );
+      return;
+    }
   }
-  localCache.set(k, value);
-  cacheVersion++;
-  scheduleCacheFlush();
+  const backend = validTarget === 'anilist' ? alBackend : muBackend;
+  if (backend) backend.set(k, value);
 }
 
-/**
- * Create a new queued extraction session with a 1-hour sliding TTL.
- */
+/** Create a new queued extraction session with a 1-hour sliding TTL. */
 export async function createSession({ userId }) {
   const now = new Date();
   const doc = {
@@ -270,7 +342,15 @@ export async function createSession({ userId }) {
     status: 'queued',
     scrape: { current: 0, total: null },
     enrichment: {
-      mangaupdates: { status: 'idle', current: 0, total: 0, error: null }
+      mangaupdates: { status: 'idle', current: 0, total: 0, error: null },
+      anilist: { status: 'idle', current: 0, total: 0, error: null }
+    },
+    import: {
+      anilist: { status: 'idle', current: 0, total: 0, added: 0, skipped: 0, failed: 0, error: null }
+    },
+    oauth: {
+      anilistState: null,
+      anilistToken: null
     },
     subscriptions: [],
     error: null,
@@ -288,15 +368,14 @@ export async function createSession({ userId }) {
   return doc;
 }
 
-/**
- * Fetch an active session by ID, extending its sliding TTL, or null if missing/expired.
- */
+/** Fetch an active session by ID, extending its sliding TTL, or null if missing/expired. */
 export async function getSession(sessionId, { summary = false } = {}) {
-  const nextExpiry = new Date(Date.now() + SESSION_TTL_MS);
+  const nowMs = Date.now();
+  const nextExpiry = new Date(nowMs + SESSION_TTL_MS);
 
   if (mode === 'mongo' && sessionsCol) {
     const doc = await sessionsCol.findOneAndUpdate(
-      { _id: sessionId, expiresAt: { $gt: new Date() } },
+      { _id: sessionId, expiresAt: { $gt: new Date(nowMs) } },
       { $set: { expiresAt: nextExpiry } },
       { returnDocument: 'after' }
     );
@@ -305,7 +384,7 @@ export async function getSession(sessionId, { summary = false } = {}) {
 
   const doc = memorySessions.get(sessionId);
   if (!doc) return null;
-  if (doc.expiresAt.getTime() <= Date.now()) {
+  if (doc.expiresAt.getTime() <= nowMs) {
     memorySessions.delete(sessionId);
     return null;
   }
@@ -313,9 +392,7 @@ export async function getSession(sessionId, { summary = false } = {}) {
   return formatSessionResponse(doc, summary);
 }
 
-/**
- * Apply a partial patch (supporting dot-notation keys) to a session and extend its TTL.
- */
+/** Apply a partial patch (supporting dot-notation keys) to a session and extend its TTL. */
 export async function updateSession(sessionId, patch) {
   const nowMs = Date.now();
   const nextExpiry = new Date(nowMs + SESSION_TTL_MS);
@@ -340,10 +417,64 @@ export async function updateSession(sessionId, patch) {
   return formatSessionResponse(doc, false);
 }
 
+/** Atomically locate and consume a single-use OAuth CSRF state from an active session. */
+export async function consumeSessionOAuthState(state) {
+  if (typeof state !== 'string' || !state) return null;
+  const nowMs = Date.now();
+  const nextExpiry = new Date(nowMs + SESSION_TTL_MS);
+
+  if (mode === 'mongo' && sessionsCol) {
+    const doc = await sessionsCol.findOneAndUpdate(
+      { 'oauth.anilistState': state, expiresAt: { $gt: new Date(nowMs) } },
+      { $set: { 'oauth.anilistState': null, expiresAt: nextExpiry } },
+      { returnDocument: 'after' }
+    );
+    return doc ? formatSessionResponse(doc, true) : null;
+  }
+
+  for (const [id, doc] of memorySessions.entries()) {
+    if (doc.expiresAt.getTime() <= nowMs) {
+      memorySessions.delete(id);
+      continue;
+    }
+    if (doc.oauth?.anilistState === state) {
+      doc.oauth.anilistState = null;
+      doc.expiresAt = nextExpiry;
+      return formatSessionResponse(doc, true);
+    }
+  }
+  return null;
+}
+
+/** Return the server-only AniList OAuth access token for an active session, or null. */
+export async function getSessionOAuthToken(sessionId) {
+  const nowMs = Date.now();
+  const nextExpiry = new Date(nowMs + SESSION_TTL_MS);
+
+  if (mode === 'mongo' && sessionsCol) {
+    const doc = await sessionsCol.findOneAndUpdate(
+      { _id: sessionId, expiresAt: { $gt: new Date(nowMs) } },
+      { $set: { expiresAt: nextExpiry } },
+      { returnDocument: 'after' }
+    );
+    return doc?.oauth?.anilistToken || null;
+  }
+
+  const doc = memorySessions.get(sessionId);
+  if (!doc) return null;
+  if (doc.expiresAt.getTime() <= nowMs) {
+    memorySessions.delete(sessionId);
+    return null;
+  }
+  doc.expiresAt = nextExpiry;
+  return doc.oauth?.anilistToken || null;
+}
+
 /**
- * Clear MangaUpdates match fields at the given subscription indices for a session.
+ * Clear match fields at the given subscription indices for a session and target (`'mangaupdates'` or `'anilist'`).
  */
-export async function rejectSessionMatches(sessionId, indices) {
+export async function rejectSessionMatches(sessionId, indices, target = 'mangaupdates') {
+  const validTarget = validateTarget(target);
   if (!Array.isArray(indices)) {
     throw new ValidationError('rejectedIndices must be an array.');
   }
@@ -365,12 +496,24 @@ export async function rejectSessionMatches(sessionId, indices) {
     const setFields = { expiresAt: nextExpiry };
     for (const idx of unique) {
       const sub = session.subscriptions[idx];
-      setFields[`subscriptions.${idx}.mu_id`] = null;
-      setFields[`subscriptions.${idx}.mu_title`] = sub.title;
-      setFields[`subscriptions.${idx}.mu_url`] = null;
-      setFields[`subscriptions.${idx}.mu_year`] = null;
-      setFields[`subscriptions.${idx}.mu_score`] = 0;
-      setFields[`subscriptions.${idx}.mu_match_type`] = 'none';
+      if (validTarget === 'anilist') {
+        setFields[`subscriptions.${idx}.al_id`] = null;
+        setFields[`subscriptions.${idx}.al_id_mal`] = null;
+        setFields[`subscriptions.${idx}.al_title`] = sub.title;
+        setFields[`subscriptions.${idx}.al_url`] = null;
+        setFields[`subscriptions.${idx}.al_year`] = null;
+        setFields[`subscriptions.${idx}.al_format`] = null;
+        setFields[`subscriptions.${idx}.al_image`] = null;
+        setFields[`subscriptions.${idx}.al_score`] = 0;
+        setFields[`subscriptions.${idx}.al_match_type`] = 'none';
+      } else {
+        setFields[`subscriptions.${idx}.mu_id`] = null;
+        setFields[`subscriptions.${idx}.mu_title`] = sub.title;
+        setFields[`subscriptions.${idx}.mu_url`] = null;
+        setFields[`subscriptions.${idx}.mu_year`] = null;
+        setFields[`subscriptions.${idx}.mu_score`] = 0;
+        setFields[`subscriptions.${idx}.mu_match_type`] = 'none';
+      }
     }
     await sessionsCol.updateOne({ _id: sessionId }, { $set: setFields });
     return true;
@@ -380,12 +523,24 @@ export async function rejectSessionMatches(sessionId, indices) {
   if (!doc) return false;
   for (const idx of unique) {
     const sub = doc.subscriptions[idx];
-    sub.mu_id = null;
-    sub.mu_title = sub.title;
-    sub.mu_url = null;
-    sub.mu_year = null;
-    sub.mu_score = 0;
-    sub.mu_match_type = 'none';
+    if (validTarget === 'anilist') {
+      sub.al_id = null;
+      sub.al_id_mal = null;
+      sub.al_title = sub.title;
+      sub.al_url = null;
+      sub.al_year = null;
+      sub.al_format = null;
+      sub.al_image = null;
+      sub.al_score = 0;
+      sub.al_match_type = 'none';
+    } else {
+      sub.mu_id = null;
+      sub.mu_title = sub.title;
+      sub.mu_url = null;
+      sub.mu_year = null;
+      sub.mu_score = 0;
+      sub.mu_match_type = 'none';
+    }
   }
   doc.expiresAt = nextExpiry;
   return true;

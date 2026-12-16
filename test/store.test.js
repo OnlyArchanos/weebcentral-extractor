@@ -14,6 +14,8 @@ import {
   getSession,
   updateSession,
   rejectSessionMatches,
+  consumeSessionOAuthState,
+  getSessionOAuthToken,
   sweepExpiredMemorySessions,
   flushCacheToDisk
 } from '../src/utils/store.js';
@@ -25,7 +27,7 @@ function makeTempCachePath() {
 }
 
 function createFakeMongoFactory({ failConnect = false, failPing = false } = {}) {
-  const collections = { mu_cache: new Map(), sessions: new Map() };
+  const collections = { mu_cache: new Map(), al_cache: new Map(), sessions: new Map() };
   const indexes = [];
   return {
     indexes,
@@ -40,50 +42,61 @@ function createFakeMongoFactory({ failConnect = false, failPing = false } = {}) 
           if (failPing) throw new Error('ping failed');
           return { ok: 1 };
         },
-        collection: (name) => ({
-          createIndex: async (spec, opts) => {
-            indexes.push({ name, spec, opts });
-          },
-          findOne: async (query) => collections[name].get(query._id) || null,
-          updateOne: async (query, update, opts = {}) => {
-            const existing = collections[name].get(query._id);
-            if (!existing && opts.upsert) {
-              collections[name].set(query._id, { _id: query._id, ...update.$set });
-              return;
-            }
-            if (existing && update.$set) {
+        collection: (name) => {
+          if (!collections[name]) collections[name] = new Map();
+          return {
+            createIndex: async (spec, opts) => {
+              indexes.push({ name, spec, opts });
+            },
+            findOne: async (query) => collections[name].get(query._id) || null,
+            updateOne: async (query, update, opts = {}) => {
+              const existing = collections[name].get(query._id);
+              if (!existing && opts.upsert) {
+                collections[name].set(query._id, { _id: query._id, ...update.$set });
+                return;
+              }
+              if (existing && update.$set) {
+                for (const [k, v] of Object.entries(update.$set)) {
+                  const parts = k.split('.');
+                  let cur = existing;
+                  for (let i = 0; i < parts.length - 1; i++) {
+                    const key = Array.isArray(cur) ? Number(parts[i]) : parts[i];
+                    if (cur[key] === undefined) cur[key] = {};
+                    cur = cur[key];
+                  }
+                  const last = Array.isArray(cur) ? Number(parts.at(-1)) : parts.at(-1);
+                  cur[last] = v;
+                }
+              }
+            },
+            insertOne: async (doc) => {
+              collections[name].set(doc._id, structuredClone(doc));
+            },
+            findOneAndUpdate: async (query, update) => {
+              let existing = query._id !== undefined ? collections[name].get(query._id) : null;
+              if (!existing && query['oauth.anilistState'] !== undefined) {
+                for (const doc of collections[name].values()) {
+                  if (doc.oauth?.anilistState === query['oauth.anilistState']) {
+                    existing = doc;
+                    break;
+                  }
+                }
+              }
+              if (!existing) return null;
+              if (query.expiresAt?.$gt && existing.expiresAt <= query.expiresAt.$gt) return null;
               for (const [k, v] of Object.entries(update.$set)) {
                 const parts = k.split('.');
                 let cur = existing;
                 for (let i = 0; i < parts.length - 1; i++) {
-                  const key = Array.isArray(cur) ? Number(parts[i]) : parts[i];
-                  if (cur[key] === undefined) cur[key] = {};
-                  cur = cur[key];
+                  if (!cur[parts[i]]) cur[parts[i]] = {};
+                  cur = cur[parts[i]];
                 }
-                const last = Array.isArray(cur) ? Number(parts.at(-1)) : parts.at(-1);
-                cur[last] = v;
+                cur[parts.at(-1)] = v;
               }
+              return structuredClone(existing);
             }
-          },
-          insertOne: async (doc) => {
-            collections[name].set(doc._id, structuredClone(doc));
-          },
-          findOneAndUpdate: async (query, update) => {
-            const existing = collections[name].get(query._id);
-            if (!existing) return null;
-            if (query.expiresAt?.$gt && existing.expiresAt <= query.expiresAt.$gt) return null;
-            for (const [k, v] of Object.entries(update.$set)) {
-              const parts = k.split('.');
-              let cur = existing;
-              for (let i = 0; i < parts.length - 1; i++) {
-                if (!cur[parts[i]]) cur[parts[i]] = {};
-                cur = cur[parts[i]];
-              }
-              cur[parts.at(-1)] = v;
-            }
-            return structuredClone(existing);
-          }
-        })
+          };
+        }
       })
     })
   };
@@ -116,8 +129,10 @@ test('mongo mode creates TTL index, updates positional rejections, and falls bac
   await initStore({ mongoUri: 'mongodb://fake', mongoClientFactory: fake.factory });
   assert.equal(getStoreMode(), 'mongo');
   assert.equal(await pingStore(), true);
-  assert.equal(fake.indexes.length, 1);
+  assert.equal(fake.indexes.length, 2);
   assert.deepEqual(fake.indexes[0].opts, { expireAfterSeconds: 0 });
+  assert.deepEqual(fake.indexes[1].spec, { 'oauth.anilistState': 1 });
+  assert.deepEqual(fake.indexes[1].opts, { sparse: true });
 
   await setCachedMatch('Berserk', { id: 2, title: 'Berserk' });
   assert.equal((await getCachedMatch('berserk')).id, 2);
@@ -402,6 +417,108 @@ test('updateSession returns null for expired sessions in memory and mocked Mongo
     await closeStore();
   } finally {
     t.mock.restoreAll();
+    await closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dual cache targets isolate mangaupdates and anilist in memory and Mongo modes', async () => {
+  const { dir, file } = makeTempCachePath();
+  const alFile = path.join(dir, 'al.json');
+  try {
+    await initStore({ mongoUri: '', cacheFilePath: file, anilistCacheFilePath: alFile });
+    await setCachedMatch('Berserk', { id: 1, title: 'Berserk MU' }, 'mangaupdates');
+    await setCachedMatch('Berserk', { id: 30002, idMal: 2, title: 'Berserk AL' }, 'anilist');
+
+    assert.equal((await getCachedMatch('berserk', 'mangaupdates')).title, 'Berserk MU');
+    assert.equal((await getCachedMatch('berserk', 'anilist')).title, 'Berserk AL');
+    await flushCacheToDisk('all');
+    assert.equal(fs.existsSync(alFile), true);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(alFile, 'utf8'))), ['berserk']);
+    await assert.rejects(() => getCachedMatch('Berserk', 'invalid'), ValidationError);
+    await closeStore();
+
+    const fake = createFakeMongoFactory();
+    await initStore({ mongoUri: 'mongodb://fake', cacheFilePath: file, anilistCacheFilePath: alFile, mongoClientFactory: fake.factory });
+    await setCachedMatch('Vagabond', { id: 10, title: 'Vagabond MU' }, 'mangaupdates');
+    await setCachedMatch('Vagabond', { id: 30656, idMal: 656, title: 'Vagabond AL' }, 'anilist');
+    assert.equal((await getCachedMatch('vagabond', 'mangaupdates')).title, 'Vagabond MU');
+    assert.equal((await getCachedMatch('vagabond', 'anilist')).title, 'Vagabond AL');
+    assert.equal(fake.collections.mu_cache.size, 1);
+    assert.equal(fake.collections.al_cache.size, 1);
+  } finally {
+    await closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('oauth state is atomic, token stays server-only, and rejectSessionMatches is target-scoped', async () => {
+  const { dir, file } = makeTempCachePath();
+  try {
+    await initStore({ mongoUri: '', cacheFilePath: file });
+    const s = await createSession({ userId: 'U_AL' });
+    await updateSession(s._id, {
+      status: 'complete',
+      'oauth.anilistState': 'a'.repeat(48),
+      'oauth.anilistToken': 'secret_tok',
+      subscriptions: [
+        {
+          title: 'Solo',
+          mu_id: 10, mu_title: 'Solo MU', mu_score: 0.8, mu_match_type: 'fuzzy',
+          al_id: 105398, al_id_mal: 121496, al_title: 'Solo AL', al_url: 'https://anilist.co/manga/105398', al_year: 2018, al_format: 'MANGA', al_image: 'https://img/a.jpg', al_score: 0.75, al_match_type: 'fuzzy'
+        }
+      ]
+    });
+
+    const pub = await getSession(s._id);
+    assert.equal(pub.oauth, undefined);
+    assert.equal(pub.anilistConnected, true);
+    assert.equal(await getSessionOAuthToken(s._id), 'secret_tok');
+
+    const consumed = await consumeSessionOAuthState('a'.repeat(48));
+    assert.equal(consumed.sessionId, s._id);
+    assert.equal(consumed.oauth, undefined);
+    assert.equal(await consumeSessionOAuthState('a'.repeat(48)), null);
+
+    await rejectSessionMatches(s._id, [0], 'anilist');
+    const after = await getSession(s._id);
+    assert.equal(after.subscriptions[0].al_id, null);
+    assert.equal(after.subscriptions[0].al_id_mal, null);
+    assert.equal(after.subscriptions[0].al_format, null);
+    assert.equal(after.subscriptions[0].al_image, null);
+    assert.equal(after.subscriptions[0].al_match_type, 'none');
+    assert.equal(after.subscriptions[0].mu_id, 10);
+    await closeStore();
+
+    const fake = createFakeMongoFactory();
+    await initStore({ mongoUri: 'mongodb://fake', cacheFilePath: file, mongoClientFactory: fake.factory });
+    const ms = await createSession({ userId: 'U_AL_MONGO' });
+    await updateSession(ms._id, {
+      status: 'complete',
+      'oauth.anilistState': 'b'.repeat(48),
+      'oauth.anilistToken': 'mongo_secret_tok',
+      subscriptions: [
+        {
+          title: 'Solo',
+          mu_id: 10, mu_title: 'Solo MU', mu_score: 0.8, mu_match_type: 'fuzzy',
+          al_id: 105398, al_id_mal: 121496, al_title: 'Solo AL', al_url: 'https://anilist.co/manga/105398', al_year: 2018, al_format: 'MANGA', al_image: 'https://img/a.jpg', al_score: 0.75, al_match_type: 'fuzzy'
+        }
+      ]
+    });
+    assert.equal((await getSession(ms._id)).oauth, undefined);
+    assert.equal(await getSessionOAuthToken(ms._id), 'mongo_secret_tok');
+    const mConsumed = await consumeSessionOAuthState('b'.repeat(48));
+    assert.equal(mConsumed.sessionId, ms._id);
+    assert.equal(mConsumed.oauth, undefined);
+    assert.equal(await consumeSessionOAuthState('b'.repeat(48)), null);
+
+    await rejectSessionMatches(ms._id, [0], 'anilist');
+    const mAfter = await getSession(ms._id);
+    assert.equal(mAfter.subscriptions[0].al_id, null);
+    assert.equal(mAfter.subscriptions[0].al_id_mal, null);
+    assert.equal(mAfter.subscriptions[0].al_match_type, 'none');
+    assert.equal(mAfter.subscriptions[0].mu_id, 10);
+  } finally {
     await closeStore();
     fs.rmSync(dir, { recursive: true, force: true });
   }
