@@ -128,3 +128,58 @@ test('createScrapeQueue drains FIFO after mixed failure and success and defaults
   await store.closeStore();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('createProgressThrottler.cancel discards buffered progress and clears timer', async () => {
+  const calls = [];
+  const throttler = createProgressThrottler(async (cur, tot) => calls.push([cur, tot]), 50);
+  await throttler.update(1, 5);
+  await throttler.update(2, 5);
+  await throttler.cancel();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(calls, [[1, 5]]);
+});
+
+test('createScrapeQueue flushes/cancels throttler on scrapeFn error so no delayed timer mutates errored session', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-q-err-throttle-'));
+  await store.initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'c.json') });
+
+  const patches = [];
+  const spyStore = {
+    ...store,
+    updateSession: async (sessionId, patch) => {
+      patches.push({ sessionId, patch: structuredClone(patch) });
+      return store.updateSession(sessionId, patch);
+    }
+  };
+
+  const queue = createScrapeQueue({
+    store: spyStore,
+    concurrency: 1,
+    maxPending: 5,
+    scrapeFn: async (_userId, { onProgress }) => {
+      onProgress(1, 5);
+      onProgress(2, 5);
+      throw new Error('mid-scrape crash');
+    }
+  });
+
+  const s = await store.createSession({ userId: 'U_CRASH' });
+  assert.equal(queue.enqueue({ sessionId: s._id, userId: 'U_CRASH' }), true);
+
+  while (queue.getStats().activeCount > 0 || queue.getStats().pendingCount > 0) {
+    await new Promise((res) => setTimeout(res, 10));
+  }
+
+  const patchCountAtSettle = patches.length;
+  // Wait past the 1,000ms throttler interval to ensure no delayed timer fires afterward
+  await new Promise((res) => setTimeout(res, 1_100));
+
+  assert.equal(patches.length, patchCountAtSettle);
+  assert.equal(patches.at(-1).patch.status, 'error');
+  const finalSession = await store.getSession(s._id);
+  assert.equal(finalSession.status, 'error');
+  assert.equal(finalSession.error, 'mid-scrape crash');
+
+  await store.closeStore();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

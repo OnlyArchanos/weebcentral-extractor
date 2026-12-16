@@ -24,6 +24,7 @@ let localCache = new Map();
 let memorySessions = new Map();
 let resolvedCachePath = DEFAULT_CACHE_FILE;
 let cacheDirty = false;
+let cacheVersion = 0;
 let flushTimer = null;
 let sweepTimer = null;
 let writeChain = Promise.resolve();
@@ -78,15 +79,21 @@ function scheduleCacheFlush() {
   flushTimer.unref();
 }
 
-function flushCacheToDisk() {
+/**
+ * Flush dirty local cache entries to disk asynchronously, clearing `cacheDirty` only if no newer writes occurred.
+ */
+export function flushCacheToDisk() {
   if (!cacheDirty) return writeChain;
-  cacheDirty = false;
+  const targetVersion = cacheVersion;
   const payload = JSON.stringify(Object.fromEntries(localCache), null, 2);
   const tmpPath = `${resolvedCachePath}.${process.pid}.tmp`;
   writeChain = writeChain
     .then(async () => {
       await fs.promises.writeFile(tmpPath, payload, 'utf8');
       await fs.promises.rename(tmpPath, resolvedCachePath);
+      if (cacheVersion === targetVersion) {
+        cacheDirty = false;
+      }
     })
     .catch((err) => {
       log.error(`Failed to flush local cache: ${err.message}`);
@@ -134,6 +141,7 @@ export async function initStore({
   localCache = new Map();
   memorySessions = new Map();
   cacheDirty = false;
+  cacheVersion = 0;
 
   if (mongoUri) {
     try {
@@ -247,6 +255,7 @@ export async function setCachedMatch(key, value) {
     return;
   }
   localCache.set(k, value);
+  cacheVersion++;
   scheduleCacheFlush();
 }
 
@@ -308,12 +317,13 @@ export async function getSession(sessionId, { summary = false } = {}) {
  * Apply a partial patch (supporting dot-notation keys) to a session and extend its TTL.
  */
 export async function updateSession(sessionId, patch) {
-  const nextExpiry = new Date(Date.now() + SESSION_TTL_MS);
+  const nowMs = Date.now();
+  const nextExpiry = new Date(nowMs + SESSION_TTL_MS);
   const fullPatch = { ...patch, expiresAt: nextExpiry };
 
   if (mode === 'mongo' && sessionsCol) {
     const doc = await sessionsCol.findOneAndUpdate(
-      { _id: sessionId },
+      { _id: sessionId, expiresAt: { $gt: new Date(nowMs) } },
       { $set: fullPatch },
       { returnDocument: 'after' }
     );
@@ -322,6 +332,10 @@ export async function updateSession(sessionId, patch) {
 
   const doc = memorySessions.get(sessionId);
   if (!doc) return null;
+  if (doc.expiresAt.getTime() <= nowMs) {
+    memorySessions.delete(sessionId);
+    return null;
+  }
   applyDotPatch(doc, fullPatch);
   return formatSessionResponse(doc, false);
 }

@@ -70,8 +70,12 @@ export function createApp(deps = {}) {
   app.use(express.static(join(__dirname, '../public')));
 
   app.get('/health', async (req, res) => {
-    const ok = await store.pingStore();
-    return res.status(ok ? 200 : 503).json({ ok, store: store.getStoreMode() });
+    try {
+      const ok = await store.pingStore();
+      return res.status(ok ? 200 : 503).json({ ok, store: store.getStoreMode() });
+    } catch {
+      return res.status(503).json({ ok: false, store: store.getStoreMode() });
+    }
   });
 
   app.post('/api/extract', extractLimiter, async (req, res, next) => {

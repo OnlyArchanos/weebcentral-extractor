@@ -328,3 +328,95 @@ test('Phase 3 matrix: 60+ URL and fragment edge-case checks', async (t) => {
     assert.equal(subs.length, 1);
   });
 });
+
+test('scrapeSubscriptions rejects off-origin redirects, unsafe hx-get URLs, and 2-page pagination cycles', async () => {
+  await assert.rejects(
+    () =>
+      scrapeSubscriptions('URedirEvil', {
+        sleepImpl: async () => {},
+        fetchImpl: async () => ({
+          status: 200,
+          ok: true,
+          url: 'https://evil.com/users/URedirEvil/profiles',
+          headers: new Headers(),
+          text: async () => makeProfileHtml({ count: 1 })
+        })
+      }),
+    ProfileNotFoundError
+  );
+
+  // Off-origin hx-get in parsePreflight throws UpstreamHttpError
+  assert.throws(
+    () =>
+      parsePreflight(
+        `<button hx-get="https://evil.com/users/U123/profiles/subscriptions">Subscriptions (1)</button>`,
+        'U123'
+      ),
+    UpstreamHttpError
+  );
+
+  // Malformed hx-get in parsePreflight throws UpstreamHttpError
+  assert.throws(
+    () =>
+      parsePreflight(
+        `<button hx-get="http://[invalid/profiles/subscriptions">Subscriptions (1)</button>`,
+        'U123'
+      ),
+    UpstreamHttpError
+  );
+
+  // Off-origin and malformed View More hx-get in parseSubscriptionsFragment throw UpstreamHttpError
+  assert.throws(
+    () =>
+      parseSubscriptionsFragment(
+        `<button hx-get="https://evil.com/users/U123/profiles/subscriptions?offset=12">View More</button>`
+      ),
+    UpstreamHttpError
+  );
+  assert.throws(
+    () =>
+      parseSubscriptionsFragment(
+        `<button hx-get="http://[invalid/next">View More</button>`
+      ),
+    UpstreamHttpError
+  );
+
+  // Off-origin series href is skipped rather than emitted
+  const offOriginSeries = parseSubscriptionsFragment(
+    `<a href="https://evil.com/series/S9/bad"><img src="https://cdn/9.jpg" alt="Bad cover"></a>`
+  );
+  assert.equal(offOriginSeries.items.length, 0);
+
+  // 2-page cycle (A -> B -> A) terminates after 2 pages
+  const urlA = `${ORIGIN}/users/U123/profiles/subscriptions`;
+  const urlB = `${ORIGIN}/users/U123/profiles/subscriptions?limit=12&offset=12`;
+  const visited = [];
+  const subs = await scrapeSubscriptions('U123', {
+    delayMs: 0,
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      if (url.endsWith('/profiles')) {
+        return { status: 200, ok: true, url, headers: new Headers(), text: async () => makeProfileHtml({ count: 2 }) };
+      }
+      visited.push(url);
+      if (url === urlA) {
+        return {
+          status: 200,
+          ok: true,
+          url,
+          headers: new Headers(),
+          text: async () => makeFragment([['S1', 'One', 'Series One']], urlB)
+        };
+      }
+      return {
+        status: 200,
+        ok: true,
+        url,
+        headers: new Headers(),
+        text: async () => makeFragment([['S2', 'Two', 'Series Two']], urlA)
+      };
+    }
+  });
+  assert.deepEqual(visited, [urlA, urlB]);
+  assert.deepEqual(subs.map((s) => s.title), ['Series One', 'Series Two']);
+});

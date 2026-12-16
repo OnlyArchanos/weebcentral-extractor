@@ -415,3 +415,21 @@ test('GET /health returns 503 when store ping fails and GET / serves HTML', asyn
     await cleanup();
   }
 });
+
+test('GET /health returns 503 JSON when pingStore rejects', async () => {
+  const throwingStore = {
+    ...store,
+    pingStore: async () => {
+      throw new Error('ping threw');
+    },
+    getStoreMode: () => 'mongo'
+  };
+  const { baseUrl, cleanup } = await startTestServer({ store: throwingStore });
+  try {
+    const health = await fetch(`${baseUrl}/health`);
+    assert.equal(health.status, 503);
+    assert.deepEqual(await health.json(), { ok: false, store: 'mongo' });
+  } finally {
+    await cleanup();
+  }
+});

@@ -83,9 +83,17 @@ test('end-to-end pipeline: server + real queue + real scraper + real enricher + 
     await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
     const upPort = upstream.address().port;
 
-    const routedFetch = (url, opts) => {
+    const routedFetch = async (url, opts) => {
       const parsed = new URL(url);
-      return fetch(`http://127.0.0.1:${upPort}${parsed.pathname}${parsed.search}`, opts);
+      const res = await fetch(`http://127.0.0.1:${upPort}${parsed.pathname}${parsed.search}`, opts);
+      const resParsed = new URL(res.url);
+      return {
+        status: res.status,
+        ok: res.ok,
+        url: `${parsed.origin}${resParsed.pathname}${resParsed.search}`,
+        headers: res.headers,
+        text: () => res.text()
+      };
     };
 
     const queue = createScrapeQueue({

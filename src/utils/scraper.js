@@ -77,6 +77,20 @@ export function firstSrcsetUrl(srcset) {
   return first || null;
 }
 
+/** Resolve a URL against `ORIGIN`, rejecting malformed or off-origin URLs. */
+function resolveSameOriginUrl(raw, context = 'URL') {
+  let parsed;
+  try {
+    parsed = new URL(raw, ORIGIN);
+  } catch {
+    throw new UpstreamHttpError('weebcentral', 200, `Malformed ${context} from WeebCentral.`);
+  }
+  if (parsed.origin !== ORIGIN) {
+    throw new UpstreamHttpError('weebcentral', 200, `Unexpected off-origin ${context} from WeebCentral.`);
+  }
+  return parsed.href;
+}
+
 /** Parse the profile preflight HTML for subscription count and initial HTMX fragment URL. */
 export function parsePreflight(html, userId) {
   const $ = cheerio.load(html);
@@ -107,7 +121,7 @@ export function parsePreflight(html, userId) {
 
   const rawHxGet = subButtons.first().attr('hx-get');
   const nextUrl = rawHxGet
-    ? new URL(rawHxGet, ORIGIN).href
+    ? resolveSameOriginUrl(rawHxGet, 'hx-get URL')
     : `${ORIGIN}/users/${userId}/profiles/subscriptions?limit=12&offset=0`;
 
   return { expectedTotal, nextUrl };
@@ -125,7 +139,7 @@ export function parseSubscriptionsFragment(html, seenKeys = new Set()) {
 
     let link;
     try {
-      link = new URL(href, ORIGIN).href;
+      link = resolveSameOriginUrl(href, 'series URL');
     } catch {
       return;
     }
@@ -165,7 +179,7 @@ export function parseSubscriptionsFragment(html, seenKeys = new Set()) {
   if (viewMoreBtn.length > 0) {
     const rawNext = viewMoreBtn.attr('hx-get');
     if (rawNext) {
-      nextUrl = new URL(rawNext, ORIGIN).href;
+      nextUrl = resolveSameOriginUrl(rawNext, 'hx-get URL');
     }
   }
 
@@ -197,8 +211,8 @@ export async function scrapeSubscriptions(userId, options = {}) {
   }
 
   try {
-    const resolvedPath = new URL(preflightRes.url, ORIGIN).pathname;
-    if (!resolvedPath.startsWith(`/users/${userId}/profiles`)) {
+    const resolved = new URL(preflightRes.url, ORIGIN);
+    if (resolved.origin !== ORIGIN || !resolved.pathname.startsWith(`/users/${userId}/profiles`)) {
       throw new ProfileNotFoundError();
     }
   } catch (err) {
@@ -218,6 +232,7 @@ export async function scrapeSubscriptions(userId, options = {}) {
 
   const subscriptions = [];
   const seenKeys = new Set();
+  const visitedUrls = new Set([initialUrl]);
   let currentUrl = initialUrl;
 
   for (let page = 1; page <= maxPages; page++) {
@@ -250,9 +265,10 @@ export async function scrapeSubscriptions(userId, options = {}) {
       onProgress(subscriptions.length, expectedTotal);
     }
 
-    if (!nextUrl || nextUrl === currentUrl) {
+    if (!nextUrl || visitedUrls.has(nextUrl)) {
       break;
     }
+    visitedUrls.add(nextUrl);
 
     if (page === maxPages) {
       log.warn(`Reached maxPages safety limit (${maxPages}) for ${userId}`);

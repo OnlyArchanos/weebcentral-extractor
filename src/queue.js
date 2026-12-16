@@ -51,6 +51,14 @@ export function createProgressThrottler(callback, intervalMs = 1_000) {
       } else {
         await pendingWrite;
       }
+    },
+    async cancel() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      buffered = null;
+      await pendingWrite;
     }
   };
 }
@@ -68,11 +76,12 @@ export function createScrapeQueue({
   let activeCount = 0;
 
   const runTask = async (task) => {
+    let throttler = null;
     try {
       log.queue(`Scraping session ${task.sessionId} (${task.userId})`);
       await store.updateSession(task.sessionId, { status: 'scraping' });
 
-      const throttler = createProgressThrottler(
+      throttler = createProgressThrottler(
         (current, total) => store.updateSession(task.sessionId, { scrape: { current, total } }),
         1_000
       );
@@ -93,6 +102,9 @@ export function createScrapeQueue({
       });
       log.ok(`Scrape complete for session ${task.sessionId} (${subscriptions.length} items)`);
     } catch (err) {
+      if (throttler) {
+        await throttler.flush();
+      }
       log.error(`Scrape failed for session ${task.sessionId}: ${err.message}`);
       await store
         .updateSession(task.sessionId, {

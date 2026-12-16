@@ -14,7 +14,8 @@ import {
   getSession,
   updateSession,
   rejectSessionMatches,
-  sweepExpiredMemorySessions
+  sweepExpiredMemorySessions,
+  flushCacheToDisk
 } from '../src/utils/store.js';
 import { ValidationError } from '../src/utils/errors.js';
 
@@ -314,10 +315,94 @@ test('Phase 2 matrix: real cache_mangaupdates.json load, 50 key variants, 40 rej
     const stored = mongoFake.collections.sessions.get(mongoSession._id);
     stored.expiresAt = new Date(Date.now() - 1_000);
     assert.equal(await getSession(mongoSession._id), null);
+    assert.equal(await updateSession(mongoSession._id, { status: 'error' }), null);
     assert.equal(await getSession('non-existent-session'), null);
     assert.equal(await updateSession('non-existent-session', { status: 'error' }), null);
   });
 
   await closeStore();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('cacheDirty stays protected on async flush failure and concurrent updates before closeStore', async (t) => {
+  const { dir, file } = makeTempCachePath();
+  try {
+    await initStore({ mongoUri: '', cacheFilePath: file });
+    const origWriteFile = fs.promises.writeFile;
+    let shouldFail = true;
+    t.mock.method(fs.promises, 'writeFile', async (...args) => {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error('transient disk error');
+      }
+      return origWriteFile(...args);
+    });
+
+    await setCachedMatch('Transient', { id: 101, title: 'Transient' });
+    await flushCacheToDisk();
+    assert.equal(fs.existsSync(file), false);
+
+    await closeStore();
+    const afterFailureDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(afterFailureDisk.transient.id, 101);
+
+    t.mock.restoreAll();
+
+    await initStore({ mongoUri: '', cacheFilePath: file });
+    let releaseFirstWrite;
+    const firstWriteStarted = new Promise((resolve) => {
+      const realWrite = fs.promises.writeFile;
+      t.mock.method(fs.promises, 'writeFile', async (...args) => {
+        resolve();
+        await new Promise((res) => {
+          releaseFirstWrite = res;
+        });
+        return realWrite(...args);
+      });
+    });
+
+    await setCachedMatch('First', { id: 1, title: 'First' });
+    const flushPromise = flushCacheToDisk();
+    await firstWriteStarted;
+
+    await setCachedMatch('Second', { id: 2, title: 'Second' });
+    t.mock.restoreAll();
+    releaseFirstWrite();
+    await flushPromise;
+    await closeStore();
+
+    const concurrentDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(concurrentDisk.first.id, 1);
+    assert.equal(concurrentDisk.second.id, 2);
+  } finally {
+    t.mock.restoreAll();
+    await closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('updateSession returns null for expired sessions in memory and mocked MongoDB modes', async (t) => {
+  const { dir, file } = makeTempCachePath();
+  try {
+    await initStore({ mongoUri: '', cacheFilePath: file });
+    const memSession = await createSession({ userId: 'UMemExp' });
+    const futureMs = Date.now() + 3_700_000;
+    t.mock.method(Date, 'now', () => futureMs);
+
+    assert.equal(await updateSession(memSession._id, { status: 'error' }), null);
+    assert.equal(await getSession(memSession._id), null);
+    t.mock.restoreAll();
+    await closeStore();
+
+    const fake = createFakeMongoFactory();
+    await initStore({ mongoUri: 'mongodb://fake', mongoClientFactory: fake.factory });
+    const mongoSession = await createSession({ userId: 'UMongoExp' });
+    fake.collections.sessions.get(mongoSession._id).expiresAt = new Date(Date.now() - 1_000);
+    assert.equal(await updateSession(mongoSession._id, { status: 'error' }), null);
+    await closeStore();
+  } finally {
+    t.mock.restoreAll();
+    await closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

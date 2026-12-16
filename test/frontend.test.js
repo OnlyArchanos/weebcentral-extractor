@@ -23,3 +23,11 @@ test('index.html uses rel="noopener noreferrer" on all external target="_blank" 
   assert.ok(blankMatches.length >= 3);
   assert.equal(relMatches.length, blankMatches.length);
 });
+
+test('frontend uses readJsonSafe instead of unguarded response.json() / startRes.json() before .ok checks', () => {
+  assert.ok(appJs.includes('async function readJsonSafe('));
+  assert.ok(appJs.includes('readJsonSafe(response)'));
+  assert.ok(appJs.includes('readJsonSafe(startRes)'));
+  assert.equal(appJs.includes('await response.json()'), false);
+  assert.equal(appJs.includes('await startRes.json()'), false);
+});

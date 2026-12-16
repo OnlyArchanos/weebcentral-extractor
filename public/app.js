@@ -43,6 +43,15 @@ function safeHttpUrl(raw) {
   return null;
 }
 
+async function readJsonSafe(res) {
+  try {
+    const data = await res.json();
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
 function setErrorBanner(message) {
   if (!elements.errorBanner) return;
   if (!message) {
@@ -118,10 +127,10 @@ async function handleExtract(e) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profileUrl })
     });
-    const data = await response.json();
+    const data = await readJsonSafe(response);
 
     if (!response.ok) {
-      throw new Error(data.error || 'Extraction failed');
+      throw new Error(data?.error || `Extraction failed (HTTP ${response.status})`);
     }
 
     state.sessionId = data.sessionId;
@@ -178,7 +187,8 @@ async function loadCompletedSession(sessionId) {
   try {
     const res = await fetch(`/api/session/${sessionId}`);
     if (!res.ok) {
-      throw new Error('Failed to load extracted subscriptions.');
+      const errData = await readJsonSafe(res);
+      throw new Error(errData?.error || `Failed to load extracted subscriptions (HTTP ${res.status}).`);
     }
     const sessionData = await res.json();
     state.subscriptions = sessionData.subscriptions || [];
@@ -315,9 +325,9 @@ async function startEnrichment(target) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: state.sessionId, target })
     });
-    const startData = await startRes.json();
+    const startData = await readJsonSafe(startRes);
     if (!startRes.ok) {
-      throw new Error(startData.error || 'Failed to start enrichment');
+      throw new Error(startData?.error || `Failed to start enrichment (HTTP ${startRes.status})`);
     }
 
     startEnrichPolling(target, modal, fill, count, eta);
