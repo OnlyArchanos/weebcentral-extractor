@@ -523,3 +523,79 @@ test('oauth state is atomic, token stays server-only, and rejectSessionMatches i
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Phase 2 matrix: dual caches, Mongo/Memory OAuth state replay protection, and target rejections (70 cases)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-p2-store-'));
+  try {
+    // 25 dual-cache key isolation subtests in memory mode
+    await initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'mu.json'), anilistCacheFilePath: path.join(dir, 'al.json') });
+    for (let i = 1; i <= 25; i++) {
+      await t.test(`memory dual cache isolation #${i}`, async () => {
+        await setCachedMatch(`Title ${i}`, { id: i, title: `MU ${i}` }, 'mangaupdates');
+        await setCachedMatch(`Title ${i}`, { id: 1000 + i, idMal: 2000 + i, title: `AL ${i}` }, 'anilist');
+        assert.equal((await getCachedMatch(`  title ${i} `, 'mangaupdates')).title, `MU ${i}`);
+        assert.equal((await getCachedMatch(`TITLE ${i}`, 'anilist')).title, `AL ${i}`);
+      });
+    }
+    await closeStore();
+
+    // 10 Mongo mode dual-cache & index[1] sparse checks + 15 atomic OAuth state checks
+    const fake = createFakeMongoFactory();
+    await initStore({ mongoUri: 'mongodb://fake', mongoClientFactory: fake.factory });
+    assert.deepEqual(fake.indexes[0].opts, { expireAfterSeconds: 0 });
+    assert.deepEqual(fake.indexes[1].spec, { 'oauth.anilistState': 1 });
+    assert.deepEqual(fake.indexes[1].opts, { sparse: true });
+
+    for (let i = 1; i <= 10; i++) {
+      await t.test(`mongo dual cache isolation #${i}`, async () => {
+        await setCachedMatch(`M_${i}`, { id: i }, 'mangaupdates');
+        await setCachedMatch(`M_${i}`, { id: 500 + i, idMal: 900 + i }, 'anilist');
+        assert.equal((await getCachedMatch(`m_${i}`, 'mangaupdates')).id, i);
+        assert.equal((await getCachedMatch(`m_${i}`, 'anilist')).idMal, 900 + i);
+      });
+    }
+
+    for (let i = 1; i <= 15; i++) {
+      await t.test(`mongo single-use atomic OAuth state #${i}`, async () => {
+        const s = await createSession({ userId: `U_${i}` });
+        const st = i.toString(16).padStart(48, 'b');
+        await updateSession(s._id, { 'oauth.anilistState': st, 'oauth.anilistToken': `tok_${i}` });
+        const consumed = await consumeSessionOAuthState(st);
+        assert.equal(consumed.sessionId, s._id);
+        assert.equal(consumed.oauth, undefined);
+        assert.equal(await consumeSessionOAuthState(st), null);
+        assert.equal(await getSessionOAuthToken(s._id), `tok_${i}`);
+      });
+    }
+
+    // 20 target-scoped rejectSessionMatches subtests
+    const targetSess = await createSession({ userId: 'U_REJ' });
+    const subs = Array.from({ length: 10 }, (_, idx) => ({
+      title: `Sub ${idx}`,
+      mu_id: 100 + idx, mu_title: `MU ${idx}`, mu_url: `https://mu/${idx}`, mu_year: '2020', mu_score: 0.7, mu_match_type: 'fuzzy',
+      al_id: 200 + idx, al_id_mal: 300 + idx, al_title: `AL ${idx}`, al_url: `https://anilist.co/manga/${idx}`, al_year: 2021, al_format: 'MANGA', al_image: `https://img/${idx}.jpg`, al_score: 0.75, al_match_type: 'fuzzy'
+    }));
+    await updateSession(targetSess._id, { subscriptions: subs });
+
+    for (let i = 0; i < 10; i++) {
+      await t.test(`reject anilist index ${i} preserves mu_*`, async () => {
+        assert.equal(await rejectSessionMatches(targetSess._id, [i], 'anilist'), true);
+        const cur = await getSession(targetSess._id);
+        assert.equal(cur.subscriptions[i].al_id, null);
+        assert.equal(cur.subscriptions[i].al_id_mal, null);
+        assert.equal(cur.subscriptions[i].mu_id, 100 + i);
+      });
+    }
+    for (let i = 0; i < 10; i++) {
+      await t.test(`reject mangaupdates index ${i} leaves al_* rejected/intact`, async () => {
+        assert.equal(await rejectSessionMatches(targetSess._id, [i], 'mangaupdates'), true);
+        const cur = await getSession(targetSess._id);
+        assert.equal(cur.subscriptions[i].mu_id, null);
+        assert.equal(cur.subscriptions[i].al_match_type, 'none');
+      });
+    }
+  } finally {
+    await closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -102,3 +102,28 @@ test('exportToMalXml generates valid MAL XML, deduplicates idMal, and escapes CD
   assert.ok(xml.includes('<![CDATA[Fallback Title]]>'));
   assert.equal((xml.match(/<manga_mangadb_id>/g) || []).length, 2);
 });
+
+test('Phase 2 matrix: exportToMalXml filtering, deduplication, and XML/CDATA safety (55 cases)', async (t) => {
+  const invalidIds = [null, undefined, 0, -1, -99, 1.5, NaN, Infinity, '13', '0', {}, true, false, '', []];
+  for (const badId of invalidIds) {
+    await t.test(`ignore non-positive/non-integer al_id_mal=${JSON.stringify(badId)}`, () => {
+      const xml = exportToMalXml([{ title: 'Bad', al_id_mal: badId, al_title: 'Bad' }]);
+      assert.equal(xml.includes('<manga>'), false);
+      assert.ok(xml.includes('<user_export_type>2</user_export_type>'));
+    });
+  }
+
+  for (let i = 1; i <= 40; i++) {
+    await t.test(`MAL XML entry + CDATA escape #${i}`, () => {
+      const unsafe = `Manga <${i}> & "Title" ]]> Part ]]> End`;
+      const xml = exportToMalXml([
+        { title: 'Raw', al_id_mal: i, al_title: unsafe },
+        { title: 'Duplicate', al_id_mal: i, al_title: 'Should Skip' }
+      ]);
+      assert.equal((xml.match(/<manga_mangadb_id>/g) || []).length, 1);
+      assert.ok(xml.includes(`<manga_mangadb_id>${i}</manga_mangadb_id>`));
+      assert.ok(xml.includes(`Part ]]]]><![CDATA[> End`));
+      assert.equal(xml.includes('Should Skip'), false);
+    });
+  }
+});
