@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const appJs = fs.readFileSync(path.resolve('public/app.js'), 'utf8');
+const indexHtml = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
+const stylesCss = fs.readFileSync(path.resolve('public/styles.css'), 'utf8');
+
+test('frontend uses XSS-safe DOM APIs, persistent error banner, and safe external URLs', () => {
+  assert.equal(appJs.includes('div.innerHTML'), false);
+  assert.ok(appJs.includes('safeHttpUrl('));
+  assert.ok(appJs.includes('noopener,noreferrer'));
+  assert.ok(appJs.includes('?summary=1'));
+  assert.equal(appJs.includes('/api/job/'), false);
+  assert.ok(indexHtml.includes('id="errorBanner"'));
+  assert.ok(stylesCss.includes('.error-banner'));
+});
+
+test('index.html uses rel="noopener noreferrer" on all external target="_blank" links', () => {
+  const blankMatches = indexHtml.match(/target="_blank"/g) || [];
+  const relMatches = indexHtml.match(/rel="noopener noreferrer"/g) || [];
+  assert.ok(blankMatches.length >= 3);
+  assert.equal(relMatches.length, blankMatches.length);
+});

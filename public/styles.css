@@ -576,3 +576,13 @@ body {
     background: #111;
     border-top: 1px solid #333;
 }
+
+.error-banner {
+    margin-top: 1.25rem;
+    padding: 0.875rem 1rem;
+    border-radius: 6px;
+    background: rgba(153, 27, 27, 0.2);
+    border: 1px solid #991b1b;
+    color: #fca5a5;
+    font-size: 0.875rem;
+}

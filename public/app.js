@@ -1,565 +1,540 @@
-// Application State
 const state = {
-    subscriptions: [],
-    isExtracting: false,
-    progressTimeouts: []
+  sessionId: null,
+  subscriptions: [],
+  isExtracting: false,
+  scrapePollTimer: null,
+  enrichPollTimer: null
 };
 
-// DOM Elements
 const elements = {
-    form: document.getElementById('extractForm'),
-    urlInput: document.getElementById('profileUrl'),
-    extractBtn: document.getElementById('extractBtn'),
-    progressContainer: document.getElementById('progressContainer'),
-    progressFill: document.getElementById('progressFill'),
-    progressText: document.getElementById('progressText'),
-    resultsSection: document.getElementById('resultsSection'),
-    totalCount: document.getElementById('totalCount'),
-    subscriptionsList: document.getElementById('subscriptionsList')
+  form: document.getElementById('extractForm'),
+  urlInput: document.getElementById('profileUrl'),
+  extractBtn: document.getElementById('extractBtn'),
+  progressContainer: document.getElementById('progressContainer'),
+  progressFill: document.getElementById('progressFill'),
+  progressText: document.getElementById('progressText'),
+  errorBanner: document.getElementById('errorBanner'),
+  resultsSection: document.getElementById('resultsSection'),
+  totalCount: document.getElementById('totalCount'),
+  subscriptionsList: document.getElementById('subscriptionsList')
 };
 
-// Initialize
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('WeebCentral Extractor initialized');
-    setupEventListeners();
+  setupEventListeners();
 });
 
-// Setup Event Listeners
 function setupEventListeners() {
-    elements.form.addEventListener('submit', handleExtract);
-
-    // Setup export button listeners
-    document.querySelectorAll('.btn-export').forEach(btn => {
-        btn.addEventListener('click', handleDownload);
-    });
+  elements.form.addEventListener('submit', handleExtract);
+  document.querySelectorAll('.btn-export').forEach((btn) => {
+    btn.addEventListener('click', handleDownload);
+  });
 }
 
-// Handle Extract Form Submission
+function safeHttpUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function setErrorBanner(message) {
+  if (!elements.errorBanner) return;
+  if (!message) {
+    elements.errorBanner.textContent = '';
+    elements.errorBanner.classList.add('hidden');
+    return;
+  }
+  elements.errorBanner.textContent = message;
+  elements.errorBanner.classList.remove('hidden');
+}
+
+function stopScrapePolling() {
+  if (state.scrapePollTimer) {
+    clearInterval(state.scrapePollTimer);
+    state.scrapePollTimer = null;
+  }
+}
+
+function stopEnrichPolling() {
+  if (state.enrichPollTimer) {
+    clearInterval(state.enrichPollTimer);
+    state.enrichPollTimer = null;
+  }
+}
+
+function setExtractProgress(summary) {
+  if (summary.status === 'queued') {
+    elements.progressFill.style.width = '5%';
+    elements.progressText.textContent = 'Waiting in queue...';
+    return;
+  }
+  const current = summary.scrape?.current || 0;
+  const total = summary.scrape?.total;
+  if (typeof total === 'number' && total > 0) {
+    const pct = Math.min(95, Math.max(10, Math.round((current / total) * 100)));
+    elements.progressFill.style.width = `${pct}%`;
+    elements.progressText.textContent = `Extracting ${current} / ${total} subscriptions...`;
+  } else {
+    elements.progressFill.style.width = '40%';
+    elements.progressText.textContent = `Extracting ${current} subscriptions...`;
+  }
+}
+
 async function handleExtract(e) {
-    e.preventDefault();
+  e.preventDefault();
+  if (state.isExtracting) return;
 
-    if (state.isExtracting) return;
+  setErrorBanner(null);
+  const profileUrl = elements.urlInput.value.trim();
+  if (!profileUrl) {
+    setErrorBanner('Please enter a valid WeebCentral profile URL.');
+    showNotification('Please enter a valid WeebCentral profile URL', 'error');
+    return;
+  }
 
-    const profileUrl = elements.urlInput.value.trim();
+  const profilePattern = /^(https?:\/\/)?(www\.)?weebcentral\.com\/users\/[A-Za-z0-9_-]+\/profiles(\/.*)?(\?.*)?(#.*)?$/i;
+  if (!profilePattern.test(profileUrl)) {
+    const msg = 'Invalid URL. Expected format: https://weebcentral.com/users/{id}/profiles';
+    setErrorBanner(msg);
+    showNotification(msg, 'error');
+    return;
+  }
 
-    if (!profileUrl) {
-        showNotification('Please enter a valid WeebCentral profile URL', 'error');
-        return;
-    }
+  stopScrapePolling();
+  stopEnrichPolling();
 
-    const profileRegex = /^https?:\/\/(www\.)?weebcentral\.com\/users\/[A-Za-z0-9]+\/profiles\/?$/;
-    if (!profileRegex.test(profileUrl)) {
-        showNotification('Invalid URL. Expected format: https://weebcentral.com/users/{id}/profiles', 'error');
-        return;
-    }
+  try {
+    state.isExtracting = true;
+    updateUIState('extracting');
 
-    try {
-        state.isExtracting = true;
-        updateUIState('extracting');
-
-        // Start Job
-        const response = await fetch('/api/extract', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ profileUrl })
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.error || 'Extraction failed');
-        }
-
-        const jobId = data.jobId;
-        console.log(`Job queued: ${jobId}`);
-
-        // Poll for completion
-        const poll = setInterval(async () => {
-            try {
-                const jobRes = await fetch(`/api/job/${jobId}`);
-                if (!jobRes.ok) return; // Keep waiting on 404/error occasionally
-
-                const jobData = await jobRes.json();
-
-                if (jobData.state === 'completed') {
-                    clearInterval(poll);
-                    handleExtractionSuccess(jobData);
-                } else if (jobData.state === 'failed') {
-                    clearInterval(poll);
-                    throw new Error(jobData.error || 'Job failed');
-                } else {
-                    // Still running/delayed/active
-                    console.log(`Job status: ${jobData.state}`);
-                }
-            } catch (err) {
-                console.error('Polling error:', err);
-                // Don't restart polling loop on transient error
-                clearInterval(poll);
-                showNotification('Error checking job status', 'error');
-                updateUIState('error');
-                state.isExtracting = false;
-            }
-        }, 1000);
-
-    } catch (error) {
-        console.error('Extraction error:', error);
-        showNotification(error.message, 'error');
-        updateUIState('error');
-        state.isExtracting = false;
-    }
-    // Note: 'finally' block removed because we need to stay in extracting state during polling
-}
-
-// Handle Successful Extraction
-function handleExtractionSuccess(data) {
-    console.log('Extraction success:', data);
-
-    // Stop extraction state
-    state.isExtracting = false;
-
-    // Use the returned session ID
-    if (data.sessionId) {
-        state.subscriptions = data.subscriptions || []; // subscriptions strictly only if session created?
-        // Wait, the job completion returns { state, sessionId, count }
-        // We might need to fetch the session to get subscriptions array if it wasn't returned?
-        // The server code returning subscription count but not array in the simplified view?
-        // Let's re-verify backend
-        // Backend: returns { state, sessionId, count } (NO subscriptions array in result to save bandwidth?)
-        // Let's just fetch the session details to get the full list
-
-        state.sessionId = data.sessionId;
-        fetchSessionDetails(data.sessionId);
-    } else {
-        updateUIState('error');
-        showNotification('No session ID returned', 'error');
-    }
-}
-
-async function fetchSessionDetails(sessionId) {
-    try {
-        const res = await fetch(`/api/session/${sessionId}`);
-        const sessionData = await res.json();
-
-        if (sessionData.subscriptions) {
-            state.subscriptions = sessionData.subscriptions;
-            updateUIState('success');
-            displayResults();
-            showNotification(`Successfully extracted ${state.subscriptions.length} subscriptions`, 'success');
-        }
-    } catch (err) {
-        console.error('Error fetching session:', err);
-        showNotification('Failed to load results', 'error');
-        updateUIState('error');
-    }
-}
-
-// Display Results
-function displayResults() {
-    elements.totalCount.textContent = state.subscriptions.length;
-
-    elements.subscriptionsList.innerHTML = '';
-
-    state.subscriptions.forEach((sub) => {
-        const card = createSubscriptionCard(sub);
-        elements.subscriptionsList.appendChild(card);
+    const response = await fetch('/api/extract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileUrl })
     });
+    const data = await response.json();
 
-    elements.resultsSection.classList.remove('hidden');
+    if (!response.ok) {
+      throw new Error(data.error || 'Extraction failed');
+    }
 
-    // Reset Export Flow
-    document.getElementById('step1Group').classList.remove('hidden');
-    document.getElementById('step2Group').classList.add('hidden');
-
-    setTimeout(() => {
-        elements.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 300);
+    state.sessionId = data.sessionId;
+    startScrapePolling(data.sessionId);
+  } catch (error) {
+    setErrorBanner(error.message);
+    showNotification(error.message, 'error');
+    updateUIState('error');
+    state.isExtracting = false;
+  }
 }
 
-// Create Subscription Card Element
-function createSubscriptionCard(subscription) {
-    const card = document.createElement('div');
-    card.className = 'subscription-card';
-
-    // Create image element
-    if (subscription.imageUrl) {
-        const img = document.createElement('img');
-        img.className = 'subscription-image';
-        img.src = subscription.imageUrl;
-        img.alt = subscription.title;
-        img.loading = 'lazy';
-
-        // Handle image load errors
-        img.onerror = () => {
-            img.style.display = 'none';
-        };
-
-        card.appendChild(img);
-    }
-
-    // Create info section
-    const info = document.createElement('div');
-    info.className = 'subscription-info';
-
-    const title = document.createElement('div');
-    title.className = 'subscription-title';
-    title.textContent = subscription.title;
-
-    info.appendChild(title);
-    card.appendChild(info);
-
-    // Add click handler if link exists
-    if (subscription.link) {
-        card.style.cursor = 'pointer';
-        card.addEventListener('click', () => {
-            window.open(subscription.link, '_blank');
-        });
-    }
-
-    return card;
-}
-
-// Handle Download Button Click
-async function handleDownload(e) {
-    const fileFormat = e.currentTarget.dataset.file;
-
-    if (!state.subscriptions || state.subscriptions.length === 0) {
-        showNotification('No subscriptions to export.', 'error');
-        return;
-    }
-
-    // Step 1: Verification (Enrichment)
-    if (fileFormat === 'enrichment') {
-        const status = await checkEnrichmentStatus('mangaupdates');
-        if (status === 'complete') {
-            // Already complete, just show buttons
-            document.getElementById('step1Group').classList.add('hidden');
-            document.getElementById('step2Group').classList.remove('hidden');
-            showNotification('Verification already complete!', 'success');
-        } else {
-            startEnrichment('mangaupdates', null);
-        }
-        return;
-    }
-
-    // Step 2: Downloads (Direct)
-    triggerDownload(fileFormat);
-}
-
-// Helper to check enrichment status
-async function checkEnrichmentStatus(target) {
+function startScrapePolling(sessionId) {
+  stopScrapePolling();
+  state.scrapePollTimer = setInterval(async () => {
     try {
-        // We need the sessionId. In the new flow, we might need to store it better.
-        // The server returns it in /api/extract. 
-        // We stored it in state.sessionId in handleExtractionSuccess (if we added that line back).
-        // Let's make sure handleExtractionSuccess stores it.
-        if (!state.sessionId) return 'idle';
+      const res = await fetch(`/api/session/${sessionId}?summary=1`);
+      if (!res.ok) {
+        stopScrapePolling();
+        state.isExtracting = false;
+        updateUIState('error');
+        const msg = 'Session expired or not found. Please extract again.';
+        setErrorBanner(msg);
+        showNotification(msg, 'error');
+        return;
+      }
 
-        const res = await fetch(`/api/session/${state.sessionId}`);
-        const data = await res.json();
-        return data.enrichment && data.enrichment[target] ? data.enrichment[target].status : 'idle';
-    } catch (err) {
-        console.error('Error checking status:', err);
-        return 'error';
+      const data = await res.json();
+      if (data.status === 'queued' || data.status === 'scraping') {
+        setExtractProgress(data);
+      } else if (data.status === 'ready' || data.status === 'complete') {
+        stopScrapePolling();
+        await loadCompletedSession(sessionId);
+      } else if (data.status === 'error') {
+        stopScrapePolling();
+        state.isExtracting = false;
+        updateUIState('error');
+        const msg = data.error || 'Extraction failed.';
+        setErrorBanner(msg);
+        showNotification(msg, 'error');
+      }
+    } catch {
+      stopScrapePolling();
+      state.isExtracting = false;
+      updateUIState('error');
+      const msg = 'Lost connection to server while checking progress.';
+      setErrorBanner(msg);
+      showNotification(msg, 'error');
     }
+  }, 1000);
 }
 
-// Trigger Actual Download
+async function loadCompletedSession(sessionId) {
+  try {
+    const res = await fetch(`/api/session/${sessionId}`);
+    if (!res.ok) {
+      throw new Error('Failed to load extracted subscriptions.');
+    }
+    const sessionData = await res.json();
+    state.subscriptions = sessionData.subscriptions || [];
+    state.isExtracting = false;
+    updateUIState('success');
+    displayResults();
+    showNotification(`Successfully extracted ${state.subscriptions.length} subscriptions`, 'success');
+  } catch (err) {
+    state.isExtracting = false;
+    updateUIState('error');
+    setErrorBanner(err.message);
+    showNotification(err.message, 'error');
+  }
+}
+
+function displayResults() {
+  elements.totalCount.textContent = state.subscriptions.length;
+  elements.subscriptionsList.textContent = '';
+
+  state.subscriptions.forEach((sub) => {
+    elements.subscriptionsList.appendChild(createSubscriptionCard(sub));
+  });
+
+  elements.resultsSection.classList.remove('hidden');
+  document.getElementById('step1Group').classList.remove('hidden');
+  document.getElementById('step2Group').classList.add('hidden');
+
+  setTimeout(() => {
+    elements.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 300);
+}
+
+function createSubscriptionCard(subscription) {
+  const card = document.createElement('div');
+  card.className = 'subscription-card';
+
+  const safeImg = safeHttpUrl(subscription.imageUrl);
+  if (safeImg) {
+    const img = document.createElement('img');
+    img.className = 'subscription-image';
+    img.src = safeImg;
+    img.alt = subscription.title;
+    img.loading = 'lazy';
+    img.onerror = () => { img.style.display = 'none'; };
+    card.appendChild(img);
+  }
+
+  const info = document.createElement('div');
+  info.className = 'subscription-info';
+
+  const title = document.createElement('div');
+  title.className = 'subscription-title';
+  title.textContent = subscription.title;
+
+  info.appendChild(title);
+  card.appendChild(info);
+
+  const safeLink = safeHttpUrl(subscription.link);
+  if (safeLink) {
+    card.style.cursor = 'pointer';
+    card.addEventListener('click', () => {
+      window.open(safeLink, '_blank', 'noopener,noreferrer');
+    });
+  }
+
+  return card;
+}
+
+async function handleDownload(e) {
+  const fileFormat = e.currentTarget.dataset.file;
+  if (!state.subscriptions || state.subscriptions.length === 0) {
+    showNotification('No subscriptions to export.', 'error');
+    return;
+  }
+
+  if (fileFormat === 'enrichment') {
+    const status = await checkEnrichmentStatus('mangaupdates');
+    if (status === 'complete') {
+      document.getElementById('step1Group').classList.add('hidden');
+      document.getElementById('step2Group').classList.remove('hidden');
+      showNotification('Verification already complete!', 'success');
+    } else {
+      startEnrichment('mangaupdates');
+    }
+    return;
+  }
+
+  triggerDownload(fileFormat);
+}
+
+async function checkEnrichmentStatus(target) {
+  if (!state.sessionId) return 'idle';
+  try {
+    const res = await fetch(`/api/session/${state.sessionId}?summary=1`);
+    if (!res.ok) return 'error';
+    const data = await res.json();
+    return data.enrichment?.[target]?.status || 'idle';
+  } catch {
+    return 'error';
+  }
+}
+
 function triggerDownload(format) {
-    if (!state.sessionId) {
+  if (!state.sessionId) {
+    showNotification('Session expired. Please extract again.', 'error');
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = `/api/download/${state.sessionId}/${format}`;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  showNotification('Download started', 'success');
+}
+
+async function startEnrichment(target) {
+  const modal = document.getElementById('enrichModal');
+  const fill = document.getElementById('enrichmentFill');
+  const count = document.getElementById('enrichmentCount');
+  const eta = document.getElementById('enrichmentEta');
+
+  fill.style.width = '0%';
+  count.textContent = 'Starting...';
+  eta.textContent = 'Please wait...';
+  modal.classList.remove('hidden');
+
+  try {
+    if (!state.sessionId) throw new Error('No active session');
+
+    const startRes = await fetch('/api/enrich', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: state.sessionId, target })
+    });
+    const startData = await startRes.json();
+    if (!startRes.ok) {
+      throw new Error(startData.error || 'Failed to start enrichment');
+    }
+
+    startEnrichPolling(target, modal, fill, count, eta);
+  } catch (err) {
+    modal.classList.add('hidden');
+    showNotification(err.message || 'Failed to start enrichment', 'error');
+  }
+}
+
+function startEnrichPolling(target, modal, fill, count, eta) {
+  stopEnrichPolling();
+  state.enrichPollTimer = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/session/${state.sessionId}?summary=1`);
+      if (!res.ok) {
+        stopEnrichPolling();
+        modal.classList.add('hidden');
         showNotification('Session expired. Please extract again.', 'error');
         return;
-    }
-    const downloadUrl = `/api/download/${state.sessionId}/${format}`;
-    const link = document.createElement('a');
-    link.href = downloadUrl;
-    link.target = '_blank';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showNotification(`Download started`, 'success');
-}
+      }
 
-// Start Enrichment Process
-async function startEnrichment(target, finalFormat) {
-    const modal = document.getElementById('enrichModal');
-    const fill = document.getElementById('enrichmentFill');
-    const count = document.getElementById('enrichmentCount');
-    const eta = document.getElementById('enrichmentEta');
+      const data = await res.json();
+      const status = data.enrichment?.[target];
+      if (!status) return;
 
-    // Reset Modal UI
-    fill.style.width = '0%';
-    count.textContent = 'Starting...';
-    eta.textContent = 'Calculating...';
-    modal.classList.remove('hidden');
-
-    try {
-        if (!state.sessionId) throw new Error("No active session");
-
-        // Start process
-        await fetch('/api/enrich', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionId: state.sessionId, target })
-        });
-
-        // Poll progress
-        const poll = setInterval(async () => {
-            try {
-                const res = await fetch(`/api/session/${state.sessionId}`);
-                const data = await res.json();
-
-                if (!data.enrichment || !data.enrichment[target]) {
-                    return;
-                }
-
-                const status = data.enrichment[target];
-
-                if (status.status === 'complete') {
-                    clearInterval(poll);
-                    modal.classList.add('hidden');
-                    checkReviewNeeded();
-                }
-                else if (status.status === 'error') {
-                    clearInterval(poll);
-                    modal.classList.add('hidden');
-                    showNotification('Verification failed. Please try again.', 'error');
-                }
-                else {
-                    const percent = (status.current / status.total) * 100;
-                    fill.style.width = `${percent}%`;
-                    count.textContent = `Processing ${status.current}/${status.total}`;
-                    eta.textContent = 'Please wait...';
-                }
-            } catch (err) {
-                console.error('Enrichment poll error:', err);
-                clearInterval(poll);
-                modal.classList.add('hidden');
-                showNotification('Lost connection to server.', 'error');
-            }
-        }, 1000);
-
-    } catch (err) {
-        console.error('Enrichment error:', err);
+      if (status.status === 'complete') {
+        stopEnrichPolling();
         modal.classList.add('hidden');
-        showNotification('Failed to start enrichment', 'error');
+        await checkReviewNeeded();
+      } else if (status.status === 'error') {
+        stopEnrichPolling();
+        modal.classList.add('hidden');
+        showNotification(status.error || 'Verification failed. Please try again.', 'error');
+      } else {
+        const percent = status.total > 0 ? Math.round((status.current / status.total) * 100) : 0;
+        fill.style.width = `${percent}%`;
+        count.textContent = `Processing ${status.current}/${status.total}`;
+        eta.textContent = 'Please wait...';
+      }
+    } catch {
+      stopEnrichPolling();
+      modal.classList.add('hidden');
+      showNotification('Lost connection to server.', 'error');
     }
+  }, 1000);
 }
 
-// Update UI State
 function updateUIState(uiState) {
-    switch (uiState) {
-        case 'extracting':
-            elements.extractBtn.disabled = true;
-            elements.extractBtn.textContent = 'Extracting...';
-            elements.progressContainer.classList.remove('hidden');
-            animateProgress();
-            break;
-
-        case 'success':
-            elements.extractBtn.disabled = false;
-            elements.extractBtn.textContent = 'Extract';
-            elements.progressContainer.classList.add('hidden');
-            elements.progressFill.style.width = '100%';
-            break;
-
-        case 'error':
-            elements.extractBtn.disabled = false;
-            elements.extractBtn.textContent = 'Extract';
-            elements.progressContainer.classList.add('hidden');
-            break;
-
-        default:
-            elements.extractBtn.disabled = false;
-    }
+  if (uiState === 'extracting') {
+    elements.extractBtn.disabled = true;
+    elements.extractBtn.textContent = 'Extracting...';
+    elements.progressContainer.classList.remove('hidden');
+    elements.progressFill.style.width = '5%';
+    elements.progressText.textContent = 'Starting extraction...';
+  } else if (uiState === 'success') {
+    elements.extractBtn.disabled = false;
+    elements.extractBtn.textContent = 'Extract';
+    elements.progressContainer.classList.add('hidden');
+    elements.progressFill.style.width = '100%';
+  } else {
+    elements.extractBtn.disabled = false;
+    elements.extractBtn.textContent = 'Extract';
+    elements.progressContainer.classList.add('hidden');
+  }
 }
 
-// Animate Progress Bar
-function animateProgress() {
-    const steps = [
-        { percent: 10, text: 'Connecting to WeebCentral...', delay: 500 },
-        { percent: 30, text: 'Loading profile...', delay: 2000 },
-        { percent: 50, text: 'Extracting subscriptions...', delay: 4000 },
-        { percent: 60, text: 'Still extracting (this may take a while)...', delay: 8000 },
-        { percent: 70, text: 'Clicking "View More" buttons...', delay: 15000 },
-        { percent: 80, text: 'Processing data...', delay: 25000 },
-        { percent: 90, text: 'Finalizing...', delay: 35000 }
-    ];
-
-    let timeouts = [];
-
-    // Clear any existing progress animation if restarts happen
-    if (state.progressTimeouts) {
-        state.progressTimeouts.forEach(clearTimeout);
-    }
-    state.progressTimeouts = timeouts;
-
-    steps.forEach(step => {
-        const t = setTimeout(() => {
-            if (!state.isExtracting) return;
-            elements.progressFill.style.width = `${step.percent}%`;
-            elements.progressText.textContent = step.text;
-        }, step.delay);
-        timeouts.push(t);
-    });
-}
-
-// Show Notification Toast
 function showNotification(message, type = 'info') {
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.textContent = message;
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.textContent = message;
 
-    const bgColor = type === 'success' ? '#ffffff' :
-        type === 'error' ? '#ff4444' :
-            type === 'warning' ? '#ffaa00' : '#ffffff';
+  const bgColor = type === 'success' ? '#ffffff' : type === 'error' ? '#ff4444' : type === 'warning' ? '#ffaa00' : '#ffffff';
+  const textColor = type === 'success' || type === 'info' ? '#0a0a0a' : '#ffffff';
 
-    const textColor = type === 'success' || type === 'info' ? '#0a0a0a' : '#ffffff';
+  Object.assign(toast.style, {
+    position: 'fixed',
+    bottom: '2rem',
+    right: '2rem',
+    padding: '1rem 1.5rem',
+    background: bgColor,
+    color: textColor,
+    borderRadius: '6px',
+    fontSize: '0.875rem',
+    fontWeight: '500',
+    zIndex: '1000',
+    transform: 'translateY(100px)',
+    opacity: '0',
+    transition: 'all 0.3s ease',
+    maxWidth: '400px'
+  });
 
-    Object.assign(toast.style, {
-        position: 'fixed',
-        bottom: '2rem',
-        right: '2rem',
-        padding: '1rem 1.5rem',
-        background: bgColor,
-        color: textColor,
-        borderRadius: '6px',
-        fontSize: '0.875rem',
-        fontWeight: '500',
-        zIndex: '1000',
-        transform: 'translateY(100px)',
-        opacity: '0',
-        transition: 'all 0.3s ease',
-        maxWidth: '400px'
-    });
-
-    document.body.appendChild(toast);
-
-    setTimeout(() => {
-        toast.style.transform = 'translateY(0)';
-        toast.style.opacity = '1';
-    }, 10);
-
-    setTimeout(() => {
-        toast.style.transform = 'translateY(100px)';
-        toast.style.opacity = '0';
-        setTimeout(() => toast.remove(), 300);
-    }, 3000);
+  document.body.appendChild(toast);
+  setTimeout(() => {
+    toast.style.transform = 'translateY(0)';
+    toast.style.opacity = '1';
+  }, 10);
+  setTimeout(() => {
+    toast.style.transform = 'translateY(100px)';
+    toast.style.opacity = '0';
+    setTimeout(() => toast.remove(), 300);
+  }, 3000);
 }
 
-// Check if review is needed
 async function checkReviewNeeded() {
-    try {
-        const res = await fetch(`/api/session/${state.sessionId}`);
-        const data = await res.json();
-        const subs = data.subscriptions;
-
-        // Filter: Has a match (mu_id) but is Fuzzy and score < 0.9
-        const lowConfidence = subs.map((sub, index) => ({ sub, index })).filter(item => {
-            return item.sub.mu_id && item.sub.mu_match_type !== 'exact' && item.sub.mu_score < 0.9;
-        });
-
-        if (lowConfidence.length > 0) {
-            showReviewModal(lowConfidence);
-        } else {
-            finalizeEnrichment();
-        }
-
-    } catch (err) {
-        console.error("Error checking review:", err);
-        finalizeEnrichment(); // Fail safe
+  try {
+    const res = await fetch(`/api/session/${state.sessionId}`);
+    if (!res.ok) {
+      finalizeEnrichment();
+      return;
     }
+    const data = await res.json();
+    const subs = data.subscriptions || [];
+    state.subscriptions = subs;
+
+    const lowConfidence = subs
+      .map((sub, index) => ({ sub, index }))
+      .filter((item) => item.sub.mu_id && item.sub.mu_match_type !== 'exact' && item.sub.mu_score < 0.9);
+
+    if (lowConfidence.length > 0) {
+      showReviewModal(lowConfidence);
+    } else {
+      finalizeEnrichment();
+    }
+  } catch {
+    finalizeEnrichment();
+  }
 }
 
-// Show Review Modal
 function showReviewModal(items) {
-    const modal = document.getElementById('reviewModal');
-    const list = document.getElementById('reviewList');
-    list.innerHTML = '';
+  const modal = document.getElementById('reviewModal');
+  const list = document.getElementById('reviewList');
+  list.textContent = '';
 
-    items.forEach(item => {
-        const div = document.createElement('div');
-        div.className = 'review-item';
+  items.forEach((item) => {
+    const div = document.createElement('div');
+    div.className = 'review-item';
 
-        const scoreClass = item.sub.mu_score > 0.8 ? 'score-high' :
-            (item.sub.mu_score > 0.6 ? 'score-med' : 'score-low');
-        const scorePercent = Math.round(item.sub.mu_score * 100);
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'review-checkbox';
+    checkbox.dataset.index = String(item.index);
+    checkbox.checked = true;
 
-        div.innerHTML = `
-            <input type="checkbox" class="review-checkbox" data-index="${item.index}" checked>
-            
-            <div class="title-cell" title="${item.sub.title}">
-                ${item.sub.title}
-            </div>
+    const titleCell = document.createElement('div');
+    titleCell.className = 'title-cell';
+    titleCell.title = item.sub.title;
+    titleCell.textContent = item.sub.title;
 
-            <div class="arrow-cell">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M5 12h14M12 5l7 7-7 7"/>
-                </svg>
-            </div>
+    const arrowCell = document.createElement('div');
+    arrowCell.className = 'arrow-cell';
+    arrowCell.textContent = '→';
 
-            <div class="match-cell">
-                <a href="${item.sub.mu_url}" target="_blank" class="match-title" title="${item.sub.mu_title}">
-                    ${item.sub.mu_title}
-                </a>
-                <span class="match-meta">${item.sub.mu_year || '?'} • ${item.sub.mu_type || 'Manga'}</span>
-            </div>
+    const matchCell = document.createElement('div');
+    matchCell.className = 'match-cell';
 
-            <div class="score-cell">
-                <span class="match-score ${scoreClass}">${scorePercent}%</span>
-            </div>
-        `;
-        list.appendChild(div);
+    const safeMuUrl = safeHttpUrl(item.sub.mu_url);
+    const matchLink = document.createElement(safeMuUrl ? 'a' : 'span');
+    matchLink.className = 'match-title';
+    matchLink.title = item.sub.mu_title || '';
+    matchLink.textContent = item.sub.mu_title || '';
+    if (safeMuUrl) {
+      matchLink.href = safeMuUrl;
+      matchLink.target = '_blank';
+      matchLink.rel = 'noopener noreferrer';
+    }
+
+    const matchMeta = document.createElement('span');
+    matchMeta.className = 'match-meta';
+    matchMeta.textContent = `${item.sub.mu_year || '?'} • ${item.sub.mu_type || 'Manga'}`;
+
+    matchCell.append(matchLink, matchMeta);
+
+    const scoreCell = document.createElement('div');
+    scoreCell.className = 'score-cell';
+    const scoreBadge = document.createElement('span');
+    const scoreClass = item.sub.mu_score > 0.8 ? 'score-high' : item.sub.mu_score > 0.6 ? 'score-med' : 'score-low';
+    scoreBadge.className = `match-score ${scoreClass}`;
+    scoreBadge.textContent = `${Math.round(item.sub.mu_score * 100)}%`;
+    scoreCell.appendChild(scoreBadge);
+
+    div.append(checkbox, titleCell, arrowCell, matchCell, scoreCell);
+    list.appendChild(div);
+  });
+
+  modal.classList.remove('hidden');
+
+  const confirmBtn = document.getElementById('confirmReviewBtn');
+  confirmBtn.onclick = async () => {
+    const rejectedIndices = [];
+    list.querySelectorAll('.review-checkbox').forEach((cb) => {
+      if (!cb.checked) rejectedIndices.push(Number(cb.dataset.index));
     });
 
-    modal.classList.remove('hidden');
+    try {
+      confirmBtn.textContent = 'Updating...';
+      confirmBtn.disabled = true;
 
-    // Bind Confirm Button
-    const confirmBtn = document.getElementById('confirmReviewBtn');
-    confirmBtn.onclick = async () => {
-        // Collect unchecked items (msg: "add only those selected")
-        // So unchecked = rejected
-        const checkboxes = list.querySelectorAll('.review-checkbox');
-        const rejectedIndices = [];
+      const res = await fetch('/api/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: state.sessionId, rejectedIndices })
+      });
+      if (!res.ok) throw new Error('Failed to update selections');
 
-        checkboxes.forEach(cb => {
-            if (!cb.checked) {
-                rejectedIndices.push(parseInt(cb.dataset.index));
-            }
-        });
-
-        // Send update
-        try {
-            confirmBtn.textContent = 'Updating...';
-            confirmBtn.disabled = true;
-
-            await fetch('/api/update', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    sessionId: state.sessionId,
-                    rejectedIndices
-                })
-            });
-
-            modal.classList.add('hidden');
-            finalizeEnrichment();
-
-        } catch (err) {
-            console.error(err);
-            showNotification('Error updating selections', 'error');
-        } finally {
-            confirmBtn.textContent = 'Confirm & Continue';
-            confirmBtn.disabled = false;
-        }
-    };
+      modal.classList.add('hidden');
+      finalizeEnrichment();
+    } catch {
+      showNotification('Error updating selections', 'error');
+    } finally {
+      confirmBtn.textContent = 'Confirm & Continue';
+      confirmBtn.disabled = false;
+    }
+  };
 }
 
-// Finalize
 function finalizeEnrichment() {
-    // Switch to Export Step
-    document.getElementById('step1Group').classList.add('hidden');
-    document.getElementById('step2Group').classList.remove('hidden');
-    showNotification('Verification complete! You can now download exports.', 'success');
+  document.getElementById('step1Group').classList.add('hidden');
+  document.getElementById('step2Group').classList.remove('hidden');
+  showNotification('Verification complete! You can now download exports.', 'success');
 }

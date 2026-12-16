@@ -34,13 +34,24 @@ Double-click **`start.bat`** to launch the app.
 
 ## Environment Variables (Optional)
 
-Create a `.env` file in the project folder to customize:
+Create a `.env` file in the project folder (or set in Render) to customize:
 
 | Variable | Description |
 |---|---|
-| `MONGODB_URI` | MongoDB connection string for persistent caching. |
+| `MONGODB_URI` | MongoDB connection string for persistent `mu_cache` and `sessions` (1h TTL). |
 | `PORT` | Server port (default: `6767`). |
 | `DEBUG` | Set to `true` for detailed logs. |
+| `SCRAPE_DELAY_MS` | Base delay in ms between pagination pages (default: `500`). |
+| `SCRAPE_CONCURRENCY` | Max concurrent profile extractions (default: `2`, range `1`–`5`). |
+| `MAX_QUEUE_DEPTH` | Max queued extraction requests before returning `503` (default: `20`). |
+
+## Deploying on Render
+
+1. Create a **Node Web Service** pointing to this repository.
+2. **Build Command:** `npm install`
+3. **Start Command:** `npm start`
+4. **Health Check Path:** `/health`
+5. Add `MONGODB_URI` (MongoDB Atlas connection string) in Environment Variables.
 
 ## License
 
