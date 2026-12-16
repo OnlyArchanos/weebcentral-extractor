@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exportToMUTxt, exportToPlainTxt } from '../src/exporters/mangaupdates.js';
+import { exportToMUTxt, exportToPlainTxt, exportToMalXml, escapeCdata } from '../src/exporters/mangaupdates.js';
 
 test('Phase 3 matrix: exporters Base36, slugification, filtering, and edge cases (50+ cases)', async (t) => {
   const slugCases = [
@@ -78,4 +78,27 @@ test('Phase 3 matrix: exporters Base36, slugification, filtering, and edge cases
       'https://www.mangaupdates.com/series/a/alpha\nhttps://www.mangaupdates.com/series/z/beta'
     );
   });
+});
+
+test('escapeCdata splits nested CDATA terminators safely', () => {
+  assert.equal(escapeCdata('Normal Title'), 'Normal Title');
+  assert.equal(escapeCdata('Foo]]>Bar'), 'Foo]]]]><![CDATA[>Bar');
+  assert.equal(escapeCdata('A]]>B]]>C'), 'A]]]]><![CDATA[>B]]]]><![CDATA[>C');
+  assert.equal(escapeCdata(null), '');
+});
+
+test('exportToMalXml generates valid MAL XML, deduplicates idMal, and escapes CDATA', () => {
+  const xml = exportToMalXml([
+    { title: 'Berserk]]>', al_id_mal: 2, al_title: 'Berserk]]>' },
+    { title: 'Berserk Dup', al_id_mal: 2, al_title: 'Berserk Duplicate' },
+    { title: 'Manhwa No MAL ID', al_id: 999, al_id_mal: null },
+    { title: 'Fallback Title', al_id_mal: 13 }
+  ]);
+  assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8" ?>'));
+  assert.ok(xml.includes('<user_export_type>2</user_export_type>'));
+  assert.ok(xml.includes('<manga_mangadb_id>2</manga_mangadb_id>'));
+  assert.ok(xml.includes('<![CDATA[Berserk]]]]><![CDATA[>]]>'));
+  assert.ok(xml.includes('<manga_mangadb_id>13</manga_mangadb_id>'));
+  assert.ok(xml.includes('<![CDATA[Fallback Title]]>'));
+  assert.equal((xml.match(/<manga_mangadb_id>/g) || []).length, 2);
 });
