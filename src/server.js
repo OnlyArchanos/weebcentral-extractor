@@ -1,299 +1,329 @@
 import 'dotenv/config';
 import express from 'express';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, join } from 'path';
-import { extractUserId } from './utils/scraper.js';
+import * as defaultStore from './utils/store.js';
+import { createScrapeQueue, createProgressThrottler } from './queue.js';
+import { normalizeProfileUrl } from './utils/scraper.js';
 import { enrichWithMangaUpdates } from './utils/enricher.js';
 import { exportToMUTxt, exportToPlainTxt } from './exporters/mangaupdates.js';
-import puppeteer from 'puppeteer';
-import { scrapeQueue, initWorker } from './queue.js';
+import { getCooldownRemainingMs } from './utils/http.js';
+import { AppError, ValidationError } from './utils/errors.js';
+import { createRateLimiter, stopRateLimiterTimers } from './middleware/rateLimit.js';
 import log, { banner } from './utils/logger.js';
-
-// Global browser instance
-let globalBrowser;
-
-// Initialize worker with browser once launched
-let globalWorker;
-// Modify initBrowser to start worker
-async function initBrowser() {
-  try {
-    globalBrowser = await puppeteer.launch({
-      headless: "new",
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu'
-      ]
-    });
-    log.debug('Browser instance launched');
-
-    // Initialize Worker
-    globalWorker = initWorker(globalBrowser);
-  } catch (err) {
-    log.error(`Failed to launch browser: ${err.message}`);
-    process.exit(1);
-  }
-}
-
-// Initialize browser on startup
-initBrowser();
-
-// Ensure browser closes on exit
-process.on('SIGINT', async () => {
-  if (globalBrowser) await globalBrowser.close();
-  process.exit();
-});
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const app = express();
-const PORT = process.env.PORT || 6767;
-
-// In-memory storage for sessions
-// Map<sessionId, { subscriptions: Array, userId: string, timestamp: Date }>
-const sessions = new Map();
-
-// Cleanup old sessions every hour
-setInterval(() => {
-  const now = Date.now();
-  for (const [id, data] of sessions.entries()) {
-    if (now - data.timestamp > 3600000) { // 1 hour
-      sessions.delete(id);
-    }
-  }
-}, 3600000);
-
-// Middleware
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use(express.static(join(__dirname, '../public')));
-
-// API Routes
+export const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
- * POST /api/extract
- * Add extraction job to queue
+ * Validate whether a value is a UUID v4 string.
  */
-app.post('/api/extract', async (req, res) => {
-  try {
-    const { profileUrl } = req.body;
-
-    if (!profileUrl) return res.status(400).json({ error: 'Profile URL is required' });
-
-    const profileRegex = /^https?:\/\/(www\.)?weebcentral\.com\/users\/[A-Za-z0-9]+\/profiles\/?$/;
-    if (!profileRegex.test(profileUrl)) {
-      return res.status(400).json({ error: 'Invalid URL. Expected format: https://weebcentral.com/users/{id}/profiles' });
-    }
-
-    if (!globalBrowser) return res.status(503).json({ error: 'Server warming up...' });
-
-    log.server(`Queuing extraction for: ${profileUrl}`);
-
-    // Add job to queue
-    const job = await scrapeQueue.add('extract', { profileUrl });
-
-    res.json({
-      success: true,
-      jobId: job.id,
-      message: 'Job queued'
-    });
-
-  } catch (error) {
-    log.error(`/api/extract failed: ${error.message}`);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
+export function isValidUuid(id) {
+  return typeof id === 'string' && UUID_V4_RE.test(id);
+}
 
 /**
- * GET /api/job/:jobId
- * Check job status and get result
+ * Apply baseline HTTP security headers to all responses.
  */
-app.get('/api/job/:jobId', async (req, res) => {
-  const { jobId } = req.params;
-  const job = await scrapeQueue.getJob(jobId);
+export function securityHeaders(req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+}
 
-  if (!job) {
-    return res.status(404).json({ error: 'Job not found' });
-  }
+function checkUpstreamCooldown(res, getCooldownMsFn, upstream, label) {
+  const cooldownMs = getCooldownMsFn(upstream);
+  if (cooldownMs <= 0) return false;
+  const retryAfterSeconds = Math.max(1, Math.ceil(cooldownMs / 1000));
+  res.setHeader('Retry-After', String(retryAfterSeconds));
+  res.status(429).json({
+    error: `${label} is rate-limiting requests. Please try again in ${retryAfterSeconds}s.`,
+    code: 'rate_limited',
+    retryAfterSeconds
+  });
+  return true;
+}
 
-  const state = await job.getState(); // completed, failed, delayed, etc.
-  const result = job.returnvalue;
-  const error = job.failedReason;
+/**
+ * Create and configure the Express application with injectable dependencies.
+ */
+export function createApp(deps = {}) {
+  const {
+    store = defaultStore,
+    queue = createScrapeQueue({ store }),
+    enrichFn = enrichWithMangaUpdates,
+    normalizeUrlFn = normalizeProfileUrl,
+    getCooldownMsFn = getCooldownRemainingMs,
+    extractLimiter = createRateLimiter({ name: 'extract', windowMs: 600_000, maxRequests: 10 }),
+    enrichLimiter = createRateLimiter({ name: 'enrich', windowMs: 600_000, maxRequests: 15 }),
+    readLimiter = createRateLimiter({ name: 'read', windowMs: 60_000, maxRequests: 120 })
+  } = deps;
 
-  // If completed, creating session immediately for simplicity
-  if (state === 'completed' && result) {
-    const userId = extractUserId(job.data.profileUrl);
-    const sessionId = `session-${jobId}`;
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(securityHeaders);
+  app.use(express.json({ limit: '64kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '64kb' }));
+  app.use(express.static(join(__dirname, '../public')));
 
-    if (!sessions.has(sessionId)) {
-      sessions.set(sessionId, {
-        subscriptions: result,
-        userId,
-        timestamp: Date.now(),
-        enrichment: {
-          mangaupdates: { status: 'idle', current: 0, total: result.length }
+  app.get('/health', async (req, res) => {
+    const ok = await store.pingStore();
+    return res.status(ok ? 200 : 503).json({ ok, store: store.getStoreMode() });
+  });
+
+  app.post('/api/extract', extractLimiter, async (req, res, next) => {
+    try {
+      if (checkUpstreamCooldown(res, getCooldownMsFn, 'weebcentral', 'WeebCentral')) {
+        return;
+      }
+
+      const { userId } = normalizeUrlFn(req.body?.profileUrl);
+      const session = await store.createSession({ userId });
+      const accepted = queue.enqueue({ sessionId: session._id, userId });
+
+      if (!accepted) {
+        await store.updateSession(session._id, {
+          status: 'error',
+          error: 'Server is busy. Please try again in a moment.',
+          errorCode: 'queue_full'
+        });
+        return res.status(503).json({
+          error: 'Server is busy. Please try again in a moment.',
+          code: 'queue_full'
+        });
+      }
+
+      log.server(`Queued session ${session._id} for user ${userId}`);
+      return res.status(202).json({ success: true, sessionId: session._id });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/api/session/:sessionId', readLimiter, async (req, res, next) => {
+    try {
+      const { sessionId } = req.params;
+      if (!isValidUuid(sessionId)) {
+        throw new ValidationError('Invalid session ID format.');
+      }
+
+      const summary = req.query.summary === '1' || req.query.summary === 'true';
+      const session = await store.getSession(sessionId, { summary });
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found or expired.', code: 'session_not_found' });
+      }
+      return res.json(session);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/enrich', enrichLimiter, async (req, res, next) => {
+    try {
+      const { sessionId, target } = req.body || {};
+      if (!isValidUuid(sessionId)) {
+        throw new ValidationError('Invalid session ID format.');
+      }
+      if (target !== 'mangaupdates') {
+        throw new ValidationError('Invalid target. Only MangaUpdates is supported.');
+      }
+
+      const session = await store.getSession(sessionId);
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found or expired.', code: 'session_not_found' });
+      }
+
+      if (['queued', 'scraping', 'error'].includes(session.status)) {
+        return res.status(409).json({
+          error: 'Extraction must complete before verifying titles.',
+          code: 'scrape_not_ready'
+        });
+      }
+
+      const currentMu = session.enrichment?.mangaupdates;
+      if (currentMu && (currentMu.status === 'enriching' || currentMu.status === 'complete')) {
+        return res.json({ success: true, status: currentMu });
+      }
+
+      if (checkUpstreamCooldown(res, getCooldownMsFn, 'mangaupdates', 'MangaUpdates')) {
+        return;
+      }
+
+      await store.updateSession(sessionId, {
+        status: 'enriching',
+        'enrichment.mangaupdates': {
+          status: 'enriching',
+          current: 0,
+          total: session.subscriptions.length,
+          error: null
         }
       });
+
+      const throttler = createProgressThrottler(
+        (current, total) =>
+          store.updateSession(sessionId, {
+            'enrichment.mangaupdates.current': current,
+            'enrichment.mangaupdates.total': total
+          }),
+        1_000
+      );
+
+      Promise.resolve()
+        .then(() => enrichFn(session.subscriptions, (current, total) => throttler.update(current, total), { store }))
+        .then(async (enrichedSubs) => {
+          await throttler.flush();
+          await store.updateSession(sessionId, {
+            status: 'complete',
+            subscriptions: enrichedSubs,
+            'enrichment.mangaupdates': {
+              status: 'complete',
+              current: enrichedSubs.length,
+              total: enrichedSubs.length,
+              error: null
+            }
+          });
+        })
+        .catch(async (err) => {
+          await throttler.flush();
+          log.error(`Enrichment failed for ${sessionId}: ${err.message}`);
+          await store
+            .updateSession(sessionId, {
+              status: 'ready',
+              'enrichment.mangaupdates': {
+                status: 'error',
+                current: 0,
+                total: session.subscriptions.length,
+                error: err.message
+              }
+            })
+            .catch((updateErr) => {
+              log.error(`Failed to record enrichment error for ${sessionId}: ${updateErr.message}`);
+            });
+        });
+
+      return res.status(202).json({ success: true, status: 'started' });
+    } catch (err) {
+      return next(err);
     }
+  });
 
-    return res.json({
-      state,
-      sessionId,
-      count: result.length
-    });
-  }
+  app.post('/api/update', async (req, res, next) => {
+    try {
+      const { sessionId, rejectedIndices } = req.body || {};
+      if (!isValidUuid(sessionId)) {
+        throw new ValidationError('Invalid session ID format.');
+      }
 
-  res.json({ state, error });
-});
+      const session = await store.getSession(sessionId, { summary: true });
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found or expired.', code: 'session_not_found' });
+      }
+      if (['queued', 'scraping', 'enriching'].includes(session.status)) {
+        return res.status(409).json({
+          error: 'Cannot update matches while processing is in progress.',
+          code: 'operation_in_progress'
+        });
+      }
+
+      await store.rejectSessionMatches(sessionId, rejectedIndices);
+      return res.json({ success: true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/api/download/:sessionId/:format', readLimiter, async (req, res, next) => {
+    try {
+      const { sessionId, format } = req.params;
+      if (!isValidUuid(sessionId)) {
+        throw new ValidationError('Invalid session ID format.');
+      }
+      if (format !== 'muTxt' && format !== 'plainTxt') {
+        throw new ValidationError('Invalid export format.');
+      }
+
+      const session = await store.getSession(sessionId);
+      if (!session) {
+        return res.status(404).send('Session expired or not found. Please extract again.');
+      }
+
+      const safeUserId = String(session.userId || 'user').replace(/[^A-Za-z0-9_-]/g, '') || 'user';
+      const date = new Date().toISOString().split('T')[0];
+      const baseFilename = `weebcentral_${safeUserId}_${date}`;
+
+      const content =
+        format === 'muTxt' ? exportToMUTxt(session.subscriptions) : exportToPlainTxt(session.subscriptions);
+      const filename = format === 'muTxt' ? `${baseFilename}_mu_links.txt` : `${baseFilename}_list.txt`;
+
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      return res.send(content);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/', (req, res) => {
+    res.sendFile(join(__dirname, '../public/index.html'));
+  });
+
+  app.use((err, req, res, next) => {
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request payload too large.', code: 'payload_too_large' });
+    }
+    if (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+      return res.status(400).json({ error: 'Invalid JSON payload.', code: 'validation_error' });
+    }
+    if (err instanceof AppError) {
+      if (err.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      }
+      return res.status(err.httpStatus).json({
+        error: err.message,
+        code: err.code,
+        retryAfterSeconds: err.retryAfterSeconds
+      });
+    }
+    log.error(`Unhandled server error: ${err.message}`);
+    return res.status(500).json({ error: 'Internal server error.', code: 'internal_error' });
+  });
+
+  return app;
+}
 
 /**
- * POST /api/enrich
- * Start enrichment process for a session
+ * Initialize the store, create the Express app, and start listening on `PORT`.
  */
-app.post('/api/enrich', (req, res) => {
-  const { sessionId, target } = req.body;
-  const session = sessions.get(sessionId);
+export async function startServer() {
+  const PORT = process.env.PORT || 6767;
+  await defaultStore.initStore();
+  const queue = createScrapeQueue({ store: defaultStore });
+  const app = createApp({ store: defaultStore, queue });
 
-  if (!session) {
-    return res.status(404).json({ error: 'Session not found' });
-  }
+  const server = app.listen(PORT, () => {
+    banner('WEEBCENTRAL SUBSCRIPTION EXTRACTOR', `Server running at http://localhost:${PORT}`);
+  });
 
-  if (target !== 'mangaupdates') {
-    return res.status(400).json({ error: 'Invalid target. Only MangaUpdates is supported.' });
-  }
-
-  // If already running or complete, return current status
-  if (session.enrichment.mangaupdates.status !== 'idle') {
-    return res.json({ success: true, status: session.enrichment.mangaupdates });
-  }
-
-  // Start enrichment in background
-  session.enrichment.mangaupdates.status = 'enriching';
-
-  const onProgress = (current, total) => {
-    session.enrichment.mangaupdates.current = current;
-    session.enrichment.mangaupdates.total = total;
+  const shutdown = async () => {
+    stopRateLimiterTimers();
+    await new Promise((resolve) => server.close(resolve));
+    await defaultStore.closeStore();
+    process.exit(0);
   };
 
-  enrichWithMangaUpdates(session.subscriptions, onProgress)
-    .then(enrichedSubs => {
-      session.subscriptions = enrichedSubs;
-      session.enrichment.mangaupdates.status = 'complete';
-      session.enrichment.mangaupdates.current = session.subscriptions.length;
-    })
-    .catch(err => {
-      log.error(`Enrichment failed: ${err.message}`);
-      session.enrichment.mangaupdates.status = 'error';
-    });
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  return server;
+}
 
-  res.json({ success: true, status: 'started' });
-});
-
-/**
- * POST /api/update
- * Update session subscriptions (e.g., after manual review)
- */
-app.post('/api/update', (req, res) => {
-  const { sessionId, rejectedIndices } = req.body;
-
-  const session = sessions.get(sessionId);
-  if (!session) return res.status(404).json({ error: 'Session not found' });
-
-  if (Array.isArray(rejectedIndices)) {
-    rejectedIndices.forEach(index => {
-      if (session.subscriptions[index]) {
-        const sub = session.subscriptions[index];
-        sub.mu_id = null;
-        sub.mu_title = sub.title;
-        sub.mu_url = null;
-        sub.mu_year = null;
-        sub.mu_score = 0;
-        sub.mu_match_type = 'none';
-      }
-    });
-  }
-
-  res.json({ success: true });
-});
-
-/**
- * GET /api/session/:sessionId
- * Get current session state (for polling progress)
- */
-app.get('/api/session/:sessionId', (req, res) => {
-  const { sessionId } = req.params;
-  const session = sessions.get(sessionId);
-
-  if (!session) {
-    return res.status(404).json({ error: 'Session not found' });
-  }
-
-  res.json({
-    enrichment: session.enrichment,
-    subscriptions: session.subscriptions
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startServer().catch((err) => {
+    log.error(`Failed to start server: ${err.message}`);
+    process.exit(1);
   });
-});
+}
 
-/**
- * GET /api/download/:sessionId/:format
- * Download subscriptions in requested format
- */
-app.get('/api/download/:sessionId/:format', (req, res) => {
-  try {
-    const { sessionId, format } = req.params;
-    const session = sessions.get(sessionId);
-
-    if (!session) {
-      return res.status(404).send('Session expired or not found. Please extract again.');
-    }
-
-    const { subscriptions, userId } = session;
-    const date = new Date().toISOString().split('T')[0];
-    const baseFilename = `weebcentral_${userId}_${date}`;
-
-    let content = '';
-    let filename = '';
-    let contentType = 'text/plain';
-
-    switch (format) {
-      case 'muTxt':
-        content = exportToMUTxt(subscriptions);
-        filename = `${baseFilename}_mu_links.txt`;
-        contentType = 'text/plain';
-        break;
-
-      case 'plainTxt':
-        content = exportToPlainTxt(subscriptions);
-        filename = `${baseFilename}_list.txt`;
-        contentType = 'text/plain';
-        break;
-
-      default:
-        return res.status(400).send('Invalid format');
-    }
-
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Content-Type', contentType);
-    res.send(content);
-
-  } catch (error) {
-    log.error(`/api/download failed: ${error.message}`);
-    res.status(500).send('Error generating download');
-  }
-});
-/**
- * GET /
- * Serve the main UI
- */
-app.get('/', (req, res) => {
-  res.sendFile(join(__dirname, '../public/index.html'));
-});
-
-// Start server
-app.listen(PORT, () => {
-  banner('WEEBCENTRAL SUBSCRIPTION EXTRACTOR', `Server running at http://localhost:${PORT}`);
-});
-
-export default app;
+export default createApp;
