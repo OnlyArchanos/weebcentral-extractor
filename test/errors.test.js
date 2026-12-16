@@ -90,3 +90,21 @@ test('AppError defaults and upstream metadata properties are preserved', () => {
   const rateLimited = new RateLimitError('mangaupdates', 30);
   assert.equal(rateLimited.upstream, 'mangaupdates');
 });
+
+test('Phase 1 matrix: OAuthExpiredError custom/default messages and serialization (10 cases)', async (t) => {
+  const inputs = [
+    undefined, '', 'expired', 'revoked', 'invalid grant',
+    'bad bearer', 'session ended', '401 Unauthorized', 'token timeout', 'retry login'
+  ];
+  for (const msg of inputs) {
+    await t.test(`OAuthExpiredError(${JSON.stringify(msg)})`, () => {
+      const err = new OAuthExpiredError(msg);
+      assert.equal(err.name, 'OAuthExpiredError');
+      assert.equal(err.code, 'oauth_expired');
+      assert.equal(err.httpStatus, 401);
+      assert.equal(err.retryAfterSeconds, null);
+      assert.ok(err.message.length > 0);
+      assert.ok(err instanceof AppError);
+    });
+  }
+});

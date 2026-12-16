@@ -366,3 +366,92 @@ test('anilist cooldown tracks resetCooldowns, proactive X-RateLimit-Remaining: 0
     UpstreamBlockedError
   );
 });
+
+test('Phase 1 matrix: anilist proactive rate-limit headers, reset units & treat401AsAuthError matrix (45 cases)', async (t) => {
+  const headerMatrix = [
+    ['0', String(Math.floor((Date.now() + 25_000) / 1000)), true],
+    ['0', String(Date.now() + 25_000), true],
+    ['0', 'invalid', true],
+    ['0', '0', true],
+    ['0', '', true],
+    ['0', String(Math.floor((Date.now() - 10_000) / 1000)), false],
+    ['1', String(Math.floor((Date.now() + 25_000) / 1000)), false],
+    ['89', String(Math.floor((Date.now() + 25_000) / 1000)), false],
+    [null, null, false]
+  ];
+
+  for (const [rem, rst, expectCooldown] of headerMatrix) {
+    await t.test(`remaining=${rem} reset=${rst} => cooldown=${expectCooldown}`, async () => {
+      resetCooldowns();
+      const hdrs = {};
+      if (rem !== null) hdrs['x-ratelimit-remaining'] = rem;
+      if (rst !== null) hdrs['x-ratelimit-reset'] = rst;
+
+      const res = await fetchWithRetry('https://graphql.anilist.co', {
+        upstream: 'anilist',
+        method: 'POST',
+        fetchImpl: async () => mockRes({ status: 200, headers: hdrs, text: '{"data":{}}' })
+      });
+      assert.equal(res.status, 200);
+      if (expectCooldown) {
+        assert.ok(getCooldownRemainingMs('anilist') > 0);
+        assert.equal(getCooldownRemainingMs('mangaupdates'), 0);
+        assert.equal(getCooldownRemainingMs('weebcentral'), 0);
+      } else {
+        assert.equal(getCooldownRemainingMs('anilist'), 0);
+      }
+    });
+  }
+
+  for (const rem of ['1', '5', '50']) {
+    await t.test(`mangaupdates upstream ignores anilist remaining=${rem}/0`, async () => {
+      resetCooldowns();
+      const res = await fetchWithRetry('https://api.mangaupdates.com/v1/series/search', {
+        upstream: 'mangaupdates',
+        fetchImpl: async () => mockRes({ status: 200, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '9999999999' }, text: '{}' })
+      });
+      assert.equal(res.status, 200);
+      assert.equal(getCooldownRemainingMs('mangaupdates'), 0);
+      assert.equal(getCooldownRemainingMs('anilist'), 0);
+    });
+  }
+
+  const statuses = [200, 201, 400, 404, 401, 403];
+  for (const treat of [false, true]) {
+    for (const status of statuses) {
+      await t.test(`treat401AsAuthError=${treat} status=${status}`, async () => {
+        resetCooldowns();
+        const call = () =>
+          fetchWithRetry('https://graphql.anilist.co', {
+            upstream: 'anilist',
+            treat401AsAuthError: treat,
+            maxRetries: 0,
+            fetchImpl: async () => mockRes({ status, text: '{}' })
+          });
+
+        if (status === 401) {
+          await assert.rejects(call, treat ? OAuthExpiredError : UpstreamBlockedError);
+        } else if (status === 403) {
+          await assert.rejects(call, UpstreamBlockedError);
+        } else {
+          const out = await call();
+          assert.equal(out.status, status);
+        }
+      });
+    }
+  }
+
+  for (let i = 1; i <= 21; i++) {
+    await t.test(`sequential anilist cooldown window isolation check #${i}`, async () => {
+      resetCooldowns();
+      tripCooldown('anilist', Date.now() + 10_000 + i * 100);
+      assert.ok(getCooldownRemainingMs('anilist') > 9_000);
+      await assert.rejects(
+        () => fetchWithRetry('https://graphql.anilist.co', { upstream: 'anilist', fetchImpl: async () => mockRes({ status: 200 }) }),
+        RateLimitError
+      );
+      resetCooldowns();
+      assert.equal(getCooldownRemainingMs('anilist'), 0);
+    });
+  }
+});

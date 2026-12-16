@@ -6,7 +6,7 @@
  */
 export function normalizeAlphanumeric(str) {
   if (str == null) return '';
-  return String(str).toLowerCase().replace(/[^a-z0-9]/g, '');
+  return String(str).replace(/\u00d7/g, 'x').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 /**
@@ -19,7 +19,8 @@ export function normalizeAlphanumeric(str) {
 export function calculateSimilarity(a, b) {
   if (a == null || b == null) return 0;
 
-  const normalize = (str) => String(str).toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  const normalize = (str) =>
+    String(str).replace(/\u00d7/g, ' x ').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
   const s1 = normalize(a);
   const s2 = normalize(b);
   if (!s1 || !s2) return 0;
