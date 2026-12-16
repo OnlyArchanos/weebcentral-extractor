@@ -1,242 +1,270 @@
-// Puppeteer import removed, passed from server
+import * as cheerio from 'cheerio';
 import log from './logger.js';
+import { fetchWithRetry, defaultDelay } from './http.js';
+import {
+  ValidationError,
+  ProfileNotFoundError,
+  PrivateProfileError,
+  UpstreamHttpError
+} from './errors.js';
 
-/**
- * Scrapes subscription data from a WeebCentral profile
- * Uses Puppeteer to handle dynamic content, tab switching, and pagination
- * @param {string} profileUrl - The WeebCentral profile URL
- * @param {object} browser - Shared Puppeteer browser instance
- * @returns {Promise<Array>} Array of subscription objects
- */
-export async function scrapeSubscriptions(profileUrl, browser) {
-  let page;
+export const ORIGIN = 'https://weebcentral.com';
 
+const BROWSER_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9'
+};
+
+const HTMX_HEADERS = {
+  'User-Agent': BROWSER_HEADERS['User-Agent'],
+  Accept: '*/*',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'HX-Request': 'true',
+  'Sec-Fetch-Dest': 'empty',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Site': 'same-origin'
+};
+
+const PROFILE_PATH_RE = /^\/users\/([A-Za-z0-9_-]+)\/profiles(?:\/.*)?$/;
+
+/** Validate and normalize a WeebCentral profile URL into `{ userId, profileUrl }`. */
+export function normalizeProfileUrl(rawInput) {
+  if (typeof rawInput !== 'string' || !rawInput.trim()) {
+    throw new ValidationError('Profile URL is required.');
+  }
+  const trimmed = rawInput.trim();
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+  let parsed;
   try {
-    log.scrape(`Scrape target: ${profileUrl}`);
+    parsed = new URL(candidate);
+  } catch {
+    throw new ValidationError('Invalid URL. Expected format: https://weebcentral.com/users/{id}/profiles');
+  }
 
-    // Create new page from shared browser
-    page = await browser.newPage();
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'weebcentral.com' && host !== 'www.weebcentral.com') {
+    throw new ValidationError('Invalid domain. Expected a weebcentral.com profile URL.');
+  }
 
-    // Optimize: Block images, fonts, styles to speed up loading
-    await page.setRequestInterception(true);
-    page.on('request', (req) => {
-      if (['image', 'stylesheet', 'font', 'media'].includes(req.resourceType())) {
-        req.abort();
-      } else {
-        req.continue();
-      }
-    });
+  const match = parsed.pathname.match(PROFILE_PATH_RE);
+  if (!match) {
+    throw new ValidationError('Invalid URL. Expected format: https://weebcentral.com/users/{id}/profiles');
+  }
 
-    // Set user agent
-    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+  const userId = match[1];
+  return {
+    userId,
+    profileUrl: `${ORIGIN}/users/${userId}/profiles`
+  };
+}
 
-    log.step('Navigating to profile...');
-    try {
-      // Optimized wait condition: domcontentloaded is faster than networkidle2
-      await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    } catch (error) {
-      log.scrape('Page load issue, retrying...');
-      await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    }
-    // Wait for initial load
-    await page.waitForTimeout(1000);
-
-    log.step('Finding subscriptions...');
-
-    // Click the Subscriptions tab
-    const subscriptionsTabClicked = await page.evaluate(() => {
-      // Find all buttons
-      const buttons = Array.from(document.querySelectorAll('button'));
-
-      // Look for button with exact text "Subscriptions (95)" or similar
-      const subscriptionTab = buttons.find(btn => {
-        const text = (btn.textContent || '').trim();
-        return text.startsWith('Subscriptions') && text.includes('(');
-      });
-
-      if (subscriptionTab) {
-        subscriptionTab.click();
-        return true;
-      }
-
-      return false;
-    });
-
-    if (!subscriptionsTabClicked) {
-      log.scrape('Primary selector missed, trying fallback...');
-
-      // Alternative: try clicking by looking for any element with "Subscriptions ("
-      await page.evaluate(() => {
-        const allElements = Array.from(document.querySelectorAll('*'));
-        const subElement = allElements.find(el => {
-          const text = (el.textContent || '').trim();
-          return text.startsWith('Subscriptions (') && el.offsetParent !== null;
-        });
-
-        if (subElement) {
-          subElement.click();
-        }
-      });
-
-      await page.waitForTimeout(2000);
-    }
-
-
-
-    if (subscriptionsTabClicked) {
-      log.scrape('Subscriptions tab clicked, waiting for content...');
-      await page.waitForTimeout(3000);
-    } else {
-      log.warn('Could not find Subscriptions tab');
-    }
-
-    // Click "View More" button repeatedly to load all subscriptions
-    log.step('Loading all pages...');
-    let hasMore = true;
-    let clicks = 0;
-    const maxClicks = 100;
-
-    // Helper to count potential subscription items (images with 'cover' in alt)
-    const countItems = () => {
-      const images = Array.from(document.querySelectorAll('img'));
-      return images.filter(img => (img.alt || '').toLowerCase().includes('cover')).length;
-    };
-
-    let previousItemCount = await page.evaluate(countItems);
-
-    while (hasMore && clicks < maxClicks) {
-      hasMore = await page.evaluate(async () => {
-        const buttons = Array.from(document.querySelectorAll('button'));
-        const viewMoreButton = buttons.find(btn => {
-          const text = (btn.textContent || '').trim();
-          return text === 'View More' && !btn.disabled && btn.offsetParent !== null;
-        });
-
-        if (viewMoreButton) {
-          viewMoreButton.click();
-          return true;
-        }
-        return false;
-      });
-
-      if (hasMore) {
-        clicks++;
-        if (clicks % 5 === 0) log.scrape(`Loaded ${clicks} pages so far`);
-
-        // Wait for new items to appear
-        try {
-          await page.waitForFunction((prevCount) => {
-            const images = Array.from(document.querySelectorAll('img'));
-            const currentCount = images.filter(img => (img.alt || '').toLowerCase().includes('cover')).length;
-            return currentCount > prevCount;
-          }, { timeout: 10000, polling: 500 }, previousItemCount);
-
-          // Update count
-          previousItemCount = await page.evaluate(countItems);
-
-        } catch (e) {
-          log.scrape(`Timeout after click ${clicks}, possibly end of list`);
-          const isButtonStillThere = await page.evaluate(() => {
-            const buttons = Array.from(document.querySelectorAll('button'));
-            return !!buttons.find(btn => (btn.textContent || '').trim() === 'View More');
-          });
-
-          if (isButtonStillThere) {
-            log.scrape('View More persists but no new items. Stopping.');
-            hasMore = false;
-          }
-        }
-        
-        // ADDED: Delay between clicks to prevent WeebCentral/Cloudflare rate limit blocks
-        if (hasMore) {
-          await page.waitForTimeout(1500);
-        }
-      }
-    }
-
-    log.scrape(`Pagination done: ${clicks} pages`);
-
-    // Wait for final render
-    await page.waitForTimeout(1000);
-
-    // Verify we have content
-    const itemCount = await page.evaluate(() => {
-      return document.querySelectorAll('img').length;
-    });
-    log.scrape(`Total images on page: ${itemCount}`);
-    log.step('Extracting subscription data...');
-
-    // Extract all subscriptions from the page
-    const subscriptions = await page.evaluate(() => {
-      const results = [];
-      const foundTitles = new Set();
-
-      // Get all images
-      const images = Array.from(document.querySelectorAll('img'));
-
-      images.forEach(img => {
-        const alt = img.alt || '';
-
-        // Skip logos, avatars, and non-manga images
-        if (!alt ||
-          alt.includes('Logo') ||
-          alt.includes('avatar') ||
-          !alt.toLowerCase().includes('cover')) {
-          return;
-        }
-
-        // Remove " cover" suffix
-        const cleanTitle = alt.replace(/\s+cover$/i, '').trim();
-
-        // Get image URL
-        const imageUrl = img.src || img.dataset.src || img.getAttribute('data-src');
-
-        // Try to find link
-        let link = null;
-        const linkEl = img.closest('a');
-        if (linkEl && linkEl.href) {
-          link = linkEl.href;
-        }
-
-        // Use link as the unique key to prevent deduplicating different series with same titles
-        const uniqueKey = link || cleanTitle.toLowerCase();
-
-        // Skip if already found or empty
-        if (foundTitles.has(uniqueKey) || !cleanTitle) {
-          return;
-        }
-
-        foundTitles.add(uniqueKey);
-
-        results.push({
-          title: cleanTitle,
-          imageUrl: imageUrl,
-          link: link,
-          source: 'WeebCentral'
-        });
-      });
-
-      return results;
-    });
-
-    log.ok(`Found ${subscriptions.length} subscriptions`);
-
-    await page.close();
-    return subscriptions;
-
-  } catch (error) {
-    if (page) await page.close();
-    log.error(`Scrape failed: ${error.message}`);
-    throw new Error(`Failed to scrape profile: ${error.message}`);
+/** Extract the user ID from a WeebCentral profile URL, or return null if invalid. */
+export function extractUserId(url) {
+  try {
+    return normalizeProfileUrl(url).userId;
+  } catch {
+    return null;
   }
 }
 
-/**
- * Extract user ID from WeebCentral profile URL
- * @param {string} url - The profile URL
- * @returns {string} User ID
- */
-export function extractUserId(url) {
-  const match = url.match(/users\/([^\/]+)/);
-  return match ? match[1] : null;
+/** Extract the first URL from an HTML `srcset` attribute string. */
+export function firstSrcsetUrl(srcset) {
+  if (!srcset || typeof srcset !== 'string') return null;
+  const first = srcset.split(',')[0].trim().split(/\s+/)[0];
+  return first || null;
+}
+
+/** Parse the profile preflight HTML for subscription count and initial HTMX fragment URL. */
+export function parsePreflight(html, userId) {
+  const $ = cheerio.load(html);
+  const subButtons = $('button[hx-get*="/profiles/subscriptions"]');
+  const privateText = $('[x-show="private_tab"]').text();
+  const isPrivate =
+    privateText.includes('This section is private') || html.includes('This section is private');
+
+  if (subButtons.length === 0) {
+    if (isPrivate || $('#profile-content').length > 0) {
+      throw new PrivateProfileError();
+    }
+    throw new UpstreamHttpError(
+      'weebcentral',
+      200,
+      'Unexpected profile page layout: Subscriptions tab not found.'
+    );
+  }
+
+  let expectedTotal = null;
+  subButtons.each((_, btn) => {
+    const m = $(btn).text().match(/Subscriptions\s*\((\d+)\)/i);
+    if (m) {
+      expectedTotal = Number(m[1]);
+      return false;
+    }
+  });
+
+  const rawHxGet = subButtons.first().attr('hx-get');
+  const nextUrl = rawHxGet
+    ? new URL(rawHxGet, ORIGIN).href
+    : `${ORIGIN}/users/${userId}/profiles/subscriptions?limit=12&offset=0`;
+
+  return { expectedTotal, nextUrl };
+}
+
+/** Parse an HTMX subscriptions HTML fragment into deduplicated items and the next page URL. */
+export function parseSubscriptionsFragment(html, seenKeys = new Set()) {
+  const $ = cheerio.load(html);
+  const items = [];
+
+  $('a[href*="/series/"]').each((_, el) => {
+    const anchor = $(el);
+    const href = anchor.attr('href');
+    if (!href) return;
+
+    let link;
+    try {
+      link = new URL(href, ORIGIN).href;
+    } catch {
+      return;
+    }
+
+    const img = anchor.find('img').first();
+    const alt = (img.attr('alt') || '').trim();
+    if (!alt || alt.includes('Logo') || alt.includes('avatar') || !alt.toLowerCase().includes('cover')) {
+      return;
+    }
+
+    const title = alt.replace(/\s+cover$/i, '').trim();
+    if (!title) return;
+
+    const imageUrl =
+      img.attr('src') ||
+      img.attr('data-src') ||
+      firstSrcsetUrl(anchor.find('source').first().attr('srcset')) ||
+      null;
+
+    const uniqueKey = link || title.toLowerCase();
+    if (seenKeys.has(uniqueKey)) return;
+    seenKeys.add(uniqueKey);
+
+    items.push({
+      title,
+      imageUrl,
+      link,
+      source: 'WeebCentral'
+    });
+  });
+
+  const viewMoreBtn = $('button[hx-get]')
+    .filter((_, btn) => $(btn).text().trim().toLowerCase().includes('view more'))
+    .first();
+
+  let nextUrl = null;
+  if (viewMoreBtn.length > 0) {
+    const rawNext = viewMoreBtn.attr('hx-get');
+    if (rawNext) {
+      nextUrl = new URL(rawNext, ORIGIN).href;
+    }
+  }
+
+  return { items, nextUrl };
+}
+
+/** Scrape all public subscriptions for a WeebCentral user ID via direct HTTP + HTMX pagination. */
+export async function scrapeSubscriptions(userId, options = {}) {
+  const {
+    onProgress,
+    delayMs = process.env.SCRAPE_DELAY_MS !== undefined ? Number(process.env.SCRAPE_DELAY_MS) : 500,
+    maxPages = 500,
+    fetchImpl,
+    sleepImpl = defaultDelay
+  } = options;
+
+  const profileUrl = `${ORIGIN}/users/${userId}/profiles`;
+  log.scrape(`Preflight profile: ${profileUrl}`);
+
+  const preflightRes = await fetchWithRetry(profileUrl, {
+    upstream: 'weebcentral',
+    headers: BROWSER_HEADERS,
+    fetchImpl,
+    sleepImpl
+  });
+
+  if (preflightRes.status === 404) {
+    throw new ProfileNotFoundError();
+  }
+
+  try {
+    const resolvedPath = new URL(preflightRes.url, ORIGIN).pathname;
+    if (!resolvedPath.startsWith(`/users/${userId}/profiles`)) {
+      throw new ProfileNotFoundError();
+    }
+  } catch (err) {
+    if (err instanceof ProfileNotFoundError) throw err;
+    throw new ProfileNotFoundError();
+  }
+
+  if (!preflightRes.ok) {
+    throw new UpstreamHttpError('weebcentral', preflightRes.status);
+  }
+
+  const { expectedTotal, nextUrl: initialUrl } = parsePreflight(preflightRes.text, userId);
+  if (expectedTotal === 0) {
+    if (onProgress) onProgress(0, 0);
+    return [];
+  }
+
+  const subscriptions = [];
+  const seenKeys = new Set();
+  let currentUrl = initialUrl;
+
+  for (let page = 1; page <= maxPages; page++) {
+    const pageHeaders = {
+      ...HTMX_HEADERS,
+      Referer: profileUrl,
+      'HX-Current-URL': profileUrl,
+      ...(page === 1 ? { 'HX-Target': 'profile-content' } : {})
+    };
+
+    const res = await fetchWithRetry(currentUrl, {
+      upstream: 'weebcentral',
+      headers: pageHeaders,
+      fetchImpl,
+      sleepImpl
+    });
+
+    if (!res.ok) {
+      throw new UpstreamHttpError('weebcentral', res.status);
+    }
+
+    if (res.text.includes('This section is private')) {
+      throw new PrivateProfileError();
+    }
+
+    const { items, nextUrl } = parseSubscriptionsFragment(res.text, seenKeys);
+    subscriptions.push(...items);
+
+    if (onProgress) {
+      onProgress(subscriptions.length, expectedTotal);
+    }
+
+    if (!nextUrl || nextUrl === currentUrl) {
+      break;
+    }
+
+    if (page === maxPages) {
+      log.warn(`Reached maxPages safety limit (${maxPages}) for ${userId}`);
+      break;
+    }
+
+    currentUrl = nextUrl;
+    if (delayMs > 0) {
+      await sleepImpl(delayMs + Math.random() * (delayMs * 0.4));
+    }
+  }
+
+  log.ok(`Found ${subscriptions.length} subscriptions for ${userId}`);
+  return subscriptions;
 }
