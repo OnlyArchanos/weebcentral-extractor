@@ -2,86 +2,138 @@ import { scrapeSubscriptions } from './utils/scraper.js';
 import log from './utils/logger.js';
 
 /**
- * Lightweight in-memory job queue.
- * Mimics a minimal subset of the BullMQ API (.add, .getJob)
- * so the server can queue scrapes and poll for completion.
+ * Coalesce frequent progress updates to at most one callback invocation per `intervalMs`.
  */
-class JobQueue {
-    constructor() {
-        this.jobs = new Map();
-        this.idCounter = 1;
-        this.processor = null;
-    }
+export function createProgressThrottler(callback, intervalMs = 1_000) {
+  let lastEmit = 0;
+  let timer = null;
+  let buffered = null;
+  let pendingWrite = Promise.resolve();
 
-    /**
-     * Register the processing function for this queue.
-     */
-    process(fn) {
-        this.processor = fn;
-    }
+  const emit = (current, total) => {
+    lastEmit = Date.now();
+    buffered = null;
+    pendingWrite = pendingWrite.then(() => callback(current, total)).catch(() => {});
+    return pendingWrite;
+  };
 
-    /**
-     * Add a job. Processing starts immediately in the background.
-     */
-    async add(name, data) {
-        const id = String(this.idCounter++);
-        const job = {
-            id,
-            data,
-            returnvalue: null,
-            failedReason: null,
-            _state: 'waiting',
-            getState: async function () { return this._state; }
-        };
-        this.jobs.set(id, job);
-
-        // Process asynchronously (don't block the caller)
-        this._run(job);
-
-        return job;
-    }
-
-    /**
-     * Retrieve a job by ID.
-     */
-    async getJob(id) {
-        return this.jobs.get(String(id)) || null;
-    }
-
-    /**
-     * @private Execute the processor for a single job.
-     */
-    async _run(job) {
-        if (!this.processor) return;
-        job._state = 'active';
-        try {
-            job.returnvalue = await this.processor(job);
-            job._state = 'completed';
-            log.ok(`Job ${job.id} completed`);
-        } catch (err) {
-            job.failedReason = err.message;
-            job._state = 'failed';
-            log.error(`Job ${job.id} failed: ${err.message}`);
+  return {
+    update(current, total) {
+      const elapsed = Date.now() - lastEmit;
+      if (elapsed >= intervalMs) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
         }
+        return emit(current, total);
+      }
+      buffered = [current, total];
+      if (!timer) {
+        timer = setTimeout(() => {
+          timer = null;
+          if (buffered) {
+            const [c, t] = buffered;
+            emit(c, t);
+          }
+        }, intervalMs - elapsed);
+        timer.unref();
+      }
+      return pendingWrite;
+    },
+    async flush() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (buffered) {
+        const [c, t] = buffered;
+        await emit(c, t);
+      } else {
+        await pendingWrite;
+      }
     }
+  };
 }
-
-// ─── Create and export the queue ────────────────────────────────
-
-const scrapeQueue = new JobQueue();
 
 /**
- * Initialize the worker by attaching the scrape processor.
- * @param {object} browser - Shared Puppeteer browser instance
+ * Create a bounded FIFO scrape queue with configurable concurrency and max pending depth.
  */
-export function initWorker(browser) {
-    scrapeQueue.process(async (job) => {
-        const { profileUrl } = job.data;
-        log.queue(`Job ${job.id}: Scraping ${profileUrl}`);
-        return await scrapeSubscriptions(profileUrl, browser);
-    });
-    log.queue('Scrape worker initialized');
-    return scrapeQueue;
-}
+export function createScrapeQueue({
+  store,
+  scrapeFn = scrapeSubscriptions,
+  concurrency = Math.min(5, Math.max(1, Number(process.env.SCRAPE_CONCURRENCY) || 2)),
+  maxPending = Number(process.env.MAX_QUEUE_DEPTH) || 20
+} = {}) {
+  const pending = [];
+  let activeCount = 0;
 
-export { scrapeQueue };
+  const runTask = async (task) => {
+    try {
+      log.queue(`Scraping session ${task.sessionId} (${task.userId})`);
+      await store.updateSession(task.sessionId, { status: 'scraping' });
+
+      const throttler = createProgressThrottler(
+        (current, total) => store.updateSession(task.sessionId, { scrape: { current, total } }),
+        1_000
+      );
+
+      const subscriptions = await scrapeFn(task.userId, {
+        onProgress: (current, total) => throttler.update(current, total)
+      });
+
+      await throttler.flush();
+      await store.updateSession(task.sessionId, {
+        status: 'ready',
+        subscriptions,
+        scrape: { current: subscriptions.length, total: subscriptions.length },
+        'enrichment.mangaupdates.total': subscriptions.length,
+        error: null,
+        errorCode: null,
+        retryAfterSeconds: null
+      });
+      log.ok(`Scrape complete for session ${task.sessionId} (${subscriptions.length} items)`);
+    } catch (err) {
+      log.error(`Scrape failed for session ${task.sessionId}: ${err.message}`);
+      await store
+        .updateSession(task.sessionId, {
+          status: 'error',
+          error: err.message,
+          errorCode: err.code || 'scrape_failed',
+          retryAfterSeconds: err.retryAfterSeconds ?? null
+        })
+        .catch((updateErr) => {
+          log.error(`Failed to record error state for session ${task.sessionId}: ${updateErr.message}`);
+        });
+    } finally {
+      activeCount--;
+      drain();
+    }
+  };
+
+  const drain = () => {
+    while (activeCount < concurrency && pending.length > 0) {
+      const task = pending.shift();
+      activeCount++;
+      runTask(task);
+    }
+  };
+
+  return {
+    enqueue({ sessionId, userId }) {
+      if (pending.length >= maxPending) {
+        return false;
+      }
+      pending.push({ sessionId, userId });
+      drain();
+      return true;
+    },
+    getStats() {
+      return {
+        activeCount,
+        pendingCount: pending.length,
+        concurrency,
+        maxPending
+      };
+    }
+  };
+}
