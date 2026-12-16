@@ -64,3 +64,14 @@ export class UpstreamHttpError extends AppError {
     this.status = status;
   }
 }
+
+export class OAuthExpiredError extends AppError {
+  constructor(
+    message = 'Your AniList authorization expired or was revoked. Please reconnect and try again.'
+  ) {
+    super(
+      message || 'Your AniList authorization expired or was revoked. Please reconnect and try again.',
+      { code: 'oauth_expired', httpStatus: 401 }
+    );
+  }
+}

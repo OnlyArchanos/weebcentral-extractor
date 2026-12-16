@@ -7,7 +7,8 @@ import {
   PrivateProfileError,
   UpstreamBlockedError,
   RateLimitError,
-  UpstreamHttpError
+  UpstreamHttpError,
+  OAuthExpiredError
 } from '../src/utils/errors.js';
 
 test('error taxonomy sets prototype chain, codes, HTTP statuses, and sanitized Retry-After', () => {
@@ -20,7 +21,8 @@ test('error taxonomy sets prototype chain, codes, HTTP statuses, and sanitized R
     [new RateLimitError('weebcentral', 0), RateLimitError, 'rate_limited', 429, 60],
     [new RateLimitError('weebcentral', -10), RateLimitError, 'rate_limited', 429, 1],
     [new RateLimitError('weebcentral', Number.NaN), RateLimitError, 'rate_limited', 429, 60],
-    [new UpstreamHttpError('weebcentral', 503), UpstreamHttpError, 'upstream_http_error', 502, null]
+    [new UpstreamHttpError('weebcentral', 503), UpstreamHttpError, 'upstream_http_error', 502, null],
+    [new OAuthExpiredError(), OAuthExpiredError, 'oauth_expired', 401, null]
   ];
 
   for (const [err, Cls, code, httpStatus, retryAfter] of cases) {
@@ -33,6 +35,26 @@ test('error taxonomy sets prototype chain, codes, HTTP statuses, and sanitized R
     assert.equal(err.retryAfterSeconds, retryAfter);
     assert.ok(typeof err.message === 'string' && err.message.length > 0);
   }
+});
+
+test('OAuthExpiredError sets 401 status, oauth_expired code, and preserves custom/default message', () => {
+  const def = new OAuthExpiredError();
+  assert.ok(def instanceof Error);
+  assert.ok(def instanceof AppError);
+  assert.ok(def instanceof OAuthExpiredError);
+  assert.equal(def.name, 'OAuthExpiredError');
+  assert.equal(def.code, 'oauth_expired');
+  assert.equal(def.httpStatus, 401);
+  assert.equal(def.retryAfterSeconds, null);
+  assert.match(def.message, /expired or was revoked/i);
+
+  const custom = new OAuthExpiredError('Token missing');
+  assert.equal(custom.message, 'Token missing');
+  assert.equal(custom.httpStatus, 401);
+
+  const emptyFallback = new OAuthExpiredError('');
+  assert.ok(emptyFallback.message.length > 0);
+  assert.match(emptyFallback.message, /expired or was revoked/i);
 });
 
 test('RateLimitError sanitizes fractional, non-positive, and non-finite Retry-After values', () => {
