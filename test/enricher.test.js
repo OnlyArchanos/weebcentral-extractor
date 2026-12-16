@@ -211,3 +211,89 @@ test('enrichWithMangaUpdates invokes onProgress and propagates RateLimitError/Up
   await store.closeStore();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('Phase 3 matrix: 50+ similarity, penalty, and non-ASCII assertions', async (t) => {
+  for (let i = 1; i <= 40; i++) {
+    await t.test(`similarity identity ${i}`, () => {
+      const s = `Manga Title ${i}!`;
+      assert.equal(calculateSimilarity(s, `manga title ${i}`), 1.0);
+    });
+  }
+
+  const nonAscii = ['東京喰種', '進撃の巨人', '나 혼자만 레벨업', '鬼滅の刃', 'チェンソーマン', '呪術廻戦', '!!!'];
+  for (const title of nonAscii) {
+    await t.test(`non-ASCII safe similarity "${title}"`, () => {
+      assert.equal(calculateSimilarity(title, '???'), 0);
+    });
+  }
+
+  for (const type of ['Doujinshi', 'Anthology', 'Novel']) {
+    await t.test(`type penalty rejects unexpected ${type}`, async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-pen-'));
+      try {
+        await store.initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'c.json') });
+        const res = await fetchBestMangaUpdatesMatch('Example Series', {
+          store,
+          sleepImpl: async () => {},
+          fetchImpl: async () => ({
+            status: 200,
+            ok: true,
+            url: 'https://api.mangaupdates.com/v1/series/search',
+            headers: new Headers(),
+            text: async () =>
+              JSON.stringify({
+                results: [
+                  {
+                    hit_title: 'Example Series Extra',
+                    record: { series_id: 55, title: 'Example Series Extra', url: 'https://mu/55', year: '2020', type }
+                  }
+                ]
+              })
+          })
+        });
+        assert.equal(res, null);
+      } finally {
+        await store.closeStore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  for (const [query, type] of [
+    ['Example Doujin', 'Doujinshi'],
+    ['Example Anthology', 'Anthology'],
+    ['Example Novel', 'Novel']
+  ]) {
+    await t.test(`type penalty skipped when query mentions ${type}`, async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-pen-ok-'));
+      try {
+        await store.initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'c.json') });
+        const res = await fetchBestMangaUpdatesMatch(query, {
+          store,
+          sleepImpl: async () => {},
+          fetchImpl: async () => ({
+            status: 200,
+            ok: true,
+            url: 'https://api.mangaupdates.com/v1/series/search',
+            headers: new Headers(),
+            text: async () =>
+              JSON.stringify({
+                results: [
+                  {
+                    hit_title: `${query} Extra`,
+                    record: { series_id: 56, title: `${query} Extra`, url: 'https://mu/56', year: '2021', type }
+                  }
+                ]
+              })
+          })
+        });
+        assert.ok(res);
+        assert.equal(res.id, 56);
+        assert.equal(res.type, type);
+      } finally {
+        await store.closeStore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});

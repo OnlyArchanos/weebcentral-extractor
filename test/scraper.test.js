@@ -228,3 +228,103 @@ test('scrapeSubscriptions edge cases: delayMs=0, maxPages limit, fragment privac
   ]);
   assert.equal(parsed.nextUrl, null);
 });
+
+test('Phase 3 matrix: 60+ URL and fragment edge-case checks', async (t) => {
+  const goodUrls = [
+    ['https://weebcentral.com/users/abc123/profiles', 'abc123'],
+    ['http://weebcentral.com/users/ABC_123-x/profiles/', 'ABC_123-x'],
+    ['https://www.weebcentral.com/users/u1/profiles', 'u1'],
+    ['weebcentral.com/users/u2/profiles', 'u2'],
+    ['www.weebcentral.com/users/u3/profiles/subscriptions?foo=bar', 'u3'],
+    ['  https://weebcentral.com/users/u4/profiles#top  ', 'u4']
+  ];
+  for (const [input, expectedId] of goodUrls) {
+    await t.test(`valid URL ${input}`, () => {
+      assert.equal(normalizeProfileUrl(input).userId, expectedId);
+    });
+  }
+
+  const badUrls = [
+    '', '   ', null, undefined, 123,
+    'https://evilweebcentral.com/users/u1/profiles',
+    'https://weebcentral.com/users/u1',
+    'https://weebcentral.com/users/u1/comments',
+    'https://weebcentral.com/users//profiles',
+    'https://weebcentral.com/users/u 1/profiles',
+    'javascript:alert(1)'
+  ];
+  for (const bad of badUrls) {
+    await t.test(`invalid URL ${JSON.stringify(bad)}`, () => {
+      assert.throws(() => normalizeProfileUrl(bad), ValidationError);
+    });
+  }
+
+  for (let i = 0; i < 40; i++) {
+    await t.test(`fragment variant ${i}`, () => {
+      const html = `<a href="/series/S${i}/slug-${i}"><img data-src="https://cdn/${i}.jpg" alt="Title ${i} COVER"></a>`;
+      const { items } = parseSubscriptionsFragment(html, new Set());
+      assert.equal(items.length, 1);
+      assert.equal(items[0].title, `Title ${i}`);
+      assert.equal(items[0].imageUrl, `https://cdn/${i}.jpg`);
+    });
+  }
+
+  const skips = [
+    '<a href="/series/A/a"><img src="/l.png" alt="Weeb Central Logo cover"></a>',
+    '<a href="/series/B/b"><img src="/av.png" alt="User avatar cover"></a>',
+    '<a href="/users/U1/profiles"><img src="/x.jpg" alt="Ignored cover"></a>'
+  ];
+  for (const html of skips) {
+    await t.test(`skip non-series ${html.slice(0, 30)}`, () => {
+      assert.equal(parseSubscriptionsFragment(html, new Set()).items.length, 0);
+    });
+  }
+
+  await t.test('srcset fallback chooses first descriptor URL when img has no src/data-src', () => {
+    const html = '<a href="/series/SX/sx"><picture><source srcset="https://cdn/first.webp 1x, https://cdn/second.webp 2x"><img alt="Srcset Title cover"></picture></a>';
+    const { items } = parseSubscriptionsFragment(html, new Set());
+    assert.equal(items.length, 1);
+    assert.equal(items[0].imageUrl, 'https://cdn/first.webp');
+  });
+
+  await t.test('duplicate series links within and across fragments are deduplicated', () => {
+    const seen = new Set();
+    const html = `
+      <a href="/series/D1/d1"><img src="https://cdn/1.jpg" alt="Dup One cover"></a>
+      <a href="/series/D1/d1"><img src="https://cdn/1.jpg" alt="Dup One cover"></a>
+    `;
+    const first = parseSubscriptionsFragment(html, seen);
+    assert.equal(first.items.length, 1);
+    const second = parseSubscriptionsFragment('<a href="/series/D1/d1"><img src="https://cdn/1.jpg" alt="Dup One cover"></a>', seen);
+    assert.equal(second.items.length, 0);
+  });
+
+  await t.test('HTML &amp; entities in View More hx-get are decoded in nextUrl', () => {
+    const html = '<button hx-get="/users/U1/profiles/subscriptions?limit=12&amp;offset=24">View More</button>';
+    const { nextUrl } = parseSubscriptionsFragment(html, new Set());
+    assert.equal(nextUrl, `${ORIGIN}/users/U1/profiles/subscriptions?limit=12&offset=24`);
+  });
+
+  await t.test('scrapeSubscriptions loop guard stops when nextUrl equals currentUrl', async () => {
+    let fragmentCalls = 0;
+    const subs = await scrapeSubscriptions('ULoop', {
+      delayMs: 0,
+      sleepImpl: async () => {},
+      fetchImpl: async (url) => {
+        if (url.endsWith('/profiles')) {
+          return { status: 200, ok: true, url, headers: new Headers(), text: async () => makeProfileHtml({ count: 5 }) };
+        }
+        fragmentCalls++;
+        return {
+          status: 200,
+          ok: true,
+          url,
+          headers: new Headers(),
+          text: async () => makeFragment([['S1', 'One', 'Loop Safe']], '/users/U123/profiles/subscriptions')
+        };
+      }
+    });
+    assert.equal(fragmentCalls, 1);
+    assert.equal(subs.length, 1);
+  });
+});

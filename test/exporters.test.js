@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { exportToMUTxt, exportToPlainTxt } from '../src/exporters/mangaupdates.js';
+
+test('Phase 3 matrix: exporters Base36, slugification, filtering, and edge cases (50+ cases)', async (t) => {
+  const slugCases = [
+    [8690952745, 'Pandora Hearts', '3zqda21', 'pandora-hearts'],
+    [20546760497, 'Hajime no Ippo', '9ft0dv5', 'hajime-no-ippo'],
+    [13, 'One Piece!!', 'd', 'one-piece'],
+    [100, '---Foo   Bar---', '2s', 'foo-bar'],
+    [36, 'A & B: Part 2', '10', 'a-b-part-2'],
+    [255, 'Re:Zero', '73', 're-zero'],
+    [1, '999', '1', '999'],
+    [123456, 'Title (2024) [Official]', '2n9c', 'title-2024-official']
+  ];
+
+  for (const [id, title, b36, slug] of slugCases) {
+    await t.test(`exportToMUTxt(${id}, ${title})`, () => {
+      assert.equal(
+        exportToMUTxt([{ title, mu_id: id, mu_title: title }]),
+        `https://www.mangaupdates.com/series/${b36}/${slug}`
+      );
+    });
+  }
+
+  for (let i = 1; i <= 40; i++) {
+    await t.test(`batch export item ${i}`, () => {
+      const id = 36 + i * 19;
+      const mu = exportToMUTxt([
+        { title: `Series ${i}`, mu_id: id, mu_title: `MU Series ${i}` },
+        { title: `Unmatched ${i}`, mu_id: null }
+      ]);
+      assert.equal(mu, `https://www.mangaupdates.com/series/${id.toString(36)}/mu-series-${i}`);
+      const plain = exportToPlainTxt([
+        { title: `Series ${i}`, mu_id: id, mu_title: `MU Series ${i}` },
+        { title: `Unmatched ${i}`, mu_id: null }
+      ]);
+      assert.equal(plain, `MU Series ${i}\nUnmatched ${i}`);
+    });
+  }
+
+  await t.test('empty subscription list returns empty strings', () => {
+    assert.equal(exportToMUTxt([]), '');
+    assert.equal(exportToPlainTxt([]), '');
+  });
+
+  await t.test('exportToMUTxt filters out null, undefined, and falsy mu_id', () => {
+    assert.equal(
+      exportToMUTxt([
+        { title: 'Null ID', mu_id: null },
+        { title: 'Undefined ID' },
+        { title: 'Zero ID', mu_id: 0 }
+      ]),
+      ''
+    );
+  });
+
+  await t.test('exporters fall back to sub.title when mu_title is missing', () => {
+    const subs = [{ title: 'Fallback Title!', mu_id: 36 }];
+    assert.equal(exportToMUTxt(subs), 'https://www.mangaupdates.com/series/10/fallback-title');
+    assert.equal(exportToPlainTxt(subs), 'Fallback Title!');
+  });
+
+  await t.test('exportToMUTxt handles non-ASCII / punctuation-only title slug', () => {
+    assert.equal(
+      exportToMUTxt([{ title: '東京喰種', mu_id: 42, mu_title: '東京喰種' }]),
+      'https://www.mangaupdates.com/series/16/'
+    );
+  });
+
+  await t.test('exportToMUTxt joins multiple matched entries with newlines', () => {
+    assert.equal(
+      exportToMUTxt([
+        { title: 'A', mu_id: 10, mu_title: 'Alpha' },
+        { title: 'Skip', mu_id: null },
+        { title: 'B', mu_id: 35, mu_title: 'Beta' }
+      ]),
+      'https://www.mangaupdates.com/series/a/alpha\nhttps://www.mangaupdates.com/series/z/beta'
+    );
+  });
+});
