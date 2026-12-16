@@ -3,61 +3,8 @@ import { fetchWithRetry, defaultDelay } from './http.js';
 import { RateLimitError, UpstreamBlockedError } from './errors.js';
 import log, { divider } from './logger.js';
 
-/**
- * Calculate similarity between two strings using token-based Jaccard index and Levenshtein distance.
- * Returns 0 if either input is empty or normalizes to an empty ASCII string.
- * @param {string} a
- * @param {string} b
- * @returns {number} Similarity score (0 to 1)
- */
-export function calculateSimilarity(a, b) {
-  if (!a || !b) return 0;
-
-  const normalize = (str) => str.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
-  const s1 = normalize(a);
-  const s2 = normalize(b);
-  if (!s1 || !s2) return 0;
-
-  if (s1 === s2) return 1.0;
-
-  const tokens1 = new Set(s1.split(/\s+/));
-  const tokens2 = new Set(s2.split(/\s+/));
-  if (tokens1.size === 0 || tokens2.size === 0) return 0;
-
-  const intersection = new Set([...tokens1].filter((x) => tokens2.has(x)));
-  const union = new Set([...tokens1, ...tokens2]);
-  const jaccardScore = intersection.size / union.size;
-
-  let levScore = 0;
-  if (Math.abs(s1.length - s2.length) < 5) {
-    const matrix = [];
-    for (let i = 0; i <= s2.length; i++) matrix[i] = [i];
-    for (let j = 0; j <= s1.length; j++) matrix[0][j] = j;
-
-    for (let i = 1; i <= s2.length; i++) {
-      for (let j = 1; j <= s1.length; j++) {
-        if (s2.charAt(i - 1) === s1.charAt(j - 1)) {
-          matrix[i][j] = matrix[i - 1][j - 1];
-        } else {
-          matrix[i][j] = Math.min(
-            matrix[i - 1][j - 1] + 1,
-            matrix[i][j - 1] + 1,
-            matrix[i - 1][j] + 1
-          );
-        }
-      }
-    }
-    const distance = matrix[s2.length][s1.length];
-    const maxLength = Math.max(s1.length, s2.length);
-    levScore = maxLength > 0 ? 1 - distance / maxLength : 0;
-  }
-
-  if (s1.length < 5 || s2.length < 5) {
-    return levScore;
-  }
-
-  return Math.max(jaccardScore, levScore);
-}
+import { calculateSimilarity, normalizeAlphanumeric } from './similarity.js';
+export { calculateSimilarity };
 
 /**
  * Format a MangaUpdates series record for cache and session storage.
@@ -108,7 +55,7 @@ async function reserveRateLimitSlot(sleepImpl = defaultDelay) {
 export async function fetchBestMangaUpdatesMatch(title, options = {}) {
   const { store = defaultStore, fetchImpl, sleepImpl = defaultDelay } = options;
 
-  const cached = await store.getCachedMatch(title);
+  const cached = await store.getCachedMatch(title, 'mangaupdates');
   if (cached) {
     log.cache(`Hit: "${title}" -> "${cached.title}"`);
     return cached;
@@ -139,19 +86,19 @@ export async function fetchBestMangaUpdatesMatch(title, options = {}) {
     let bestMatch = null;
     let highestScore = 0;
 
-    const normalizedSearch = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normalizedSearch = normalizeAlphanumeric(title);
 
     for (const result of data.results) {
       const muTitle = result.record.title || '';
       const hitTitle = result.hit_title || muTitle;
 
-      const normalizedResult = muTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const normalizedHit = hitTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const normalizedResult = normalizeAlphanumeric(muTitle);
+      const normalizedHit = normalizeAlphanumeric(hitTitle);
 
       if (normalizedSearch && (normalizedResult === normalizedSearch || normalizedHit === normalizedSearch)) {
         log.match(`Exact: "${title}" -> "${muTitle}"`);
         const formatted = formatResult(result.record, 1.0, 'exact');
-        await store.setCachedMatch(title, formatted);
+        await store.setCachedMatch(title, formatted, 'mangaupdates');
         return formatted;
       }
 
@@ -184,7 +131,7 @@ export async function fetchBestMangaUpdatesMatch(title, options = {}) {
 
     log.match(`Fuzzy: "${title}" -> "${bestMatch.title}" (${highestScore.toFixed(2)})`);
     const finalResult = formatResult(bestMatch, highestScore, 'fuzzy');
-    await store.setCachedMatch(title, finalResult);
+    await store.setCachedMatch(title, finalResult, 'mangaupdates');
     return finalResult;
   } catch (error) {
     if (error instanceof RateLimitError || error instanceof UpstreamBlockedError) {
