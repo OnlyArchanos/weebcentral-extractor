@@ -85,12 +85,13 @@ export async function importToAniList(subscriptions = [], accessToken, onProgres
   }
 
   const listRes = await gqlRequest(LIST_QUERY, { userId: viewerId });
-  if (!listRes.res.ok || listRes.data?.errors?.length) {
+  const collection = listRes.data?.data?.MediaListCollection;
+  if (!listRes.res.ok || listRes.data?.errors?.length || !collection || !Array.isArray(collection.lists)) {
     throw new UpstreamHttpError('anilist', listRes.res.status || 502, 'Could not read existing AniList manga list.');
   }
 
   const existingIds = new Set();
-  const lists = listRes.data?.data?.MediaListCollection?.lists || [];
+  const lists = collection.lists;
   for (const list of lists) {
     for (const entry of list?.entries || []) {
       if (Number.isInteger(entry?.mediaId)) {

@@ -111,7 +111,7 @@ export async function fetchBestAniListMatch(title, options = {}) {
     let bestWasExactBase = false;
 
     for (const media of mediaList) {
-      if (!media || typeof media.id !== 'number') continue;
+      if (!media || !Number.isInteger(media.id) || media.id <= 0) continue;
 
       const candidates = [
         media.title?.english,

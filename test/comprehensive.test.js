@@ -323,7 +323,7 @@ test('comprehensive server security & store matrix (80 cases)', async (t) => {
       });
     }
 
-    for (const badTarget of ['anilist', 'mangadex', '', null, 123]) {
+    for (const badTarget of ['kitsu', 'mangadex', '', null, 123]) {
       for (const id of ['bad-id', '550e8400-e29b-41d4-a716-446655440000']) {
         await t.test(`reject /api/enrich (${id}, ${badTarget})`, async () => {
           const r = await fetch(`${baseUrl}/api/enrich`, {
@@ -361,7 +361,6 @@ test('Phase 4 E2E & matrix: full extract -> MU verify -> AL verify -> AL review 
   resetAniListEnricherDelay();
 
   let dir;
-  let upstream;
   let appServer;
   let mutCalls = 0;
 
@@ -487,7 +486,6 @@ test('Phase 4 E2E & matrix: full extract -> MU verify -> AL verify -> AL review 
     }
   } finally {
     if (appServer) await new Promise((r) => appServer.close(r));
-    if (upstream) await new Promise((r) => upstream.close(r));
     await store.closeStore();
     clearRateLimiters();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });

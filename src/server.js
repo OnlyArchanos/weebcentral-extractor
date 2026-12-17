@@ -155,6 +155,15 @@ export function createApp(deps = {}) {
         throw new ValidationError('Invalid target. Must be mangaupdates or anilist.');
       }
 
+      if (activeOperations.has(sessionId)) {
+        return res.status(409).json({
+          error: 'Another operation is already starting for this session.',
+          code: 'operation_in_progress'
+        });
+      }
+      lockKey = sessionId;
+      activeOperations.add(lockKey);
+
       const session = await store.getSession(sessionId);
       if (!session) {
         return res.status(404).json({ error: 'Session not found or expired.', code: 'session_not_found' });
@@ -186,20 +195,10 @@ export function createApp(deps = {}) {
         return res.json({ success: true, status: currentTarget });
       }
 
-      if (activeOperations.has(sessionId)) {
-        return res.status(409).json({
-          error: 'Another operation is already starting for this session.',
-          code: 'operation_in_progress'
-        });
-      }
-
       const label = target === 'anilist' ? 'AniList' : 'MangaUpdates';
       if (checkUpstreamCooldown(res, getCooldownMsFn, target, label)) {
         return;
       }
-
-      lockKey = sessionId;
-      activeOperations.add(lockKey);
 
       await store.updateSession(sessionId, {
         status: 'enriching',
@@ -254,16 +253,13 @@ export function createApp(deps = {}) {
             .catch((updateErr) => {
               log.error(`Failed to record enrichment error for ${sessionId}: ${updateErr.message}`);
             });
-        })
-        .finally(() => {
-          activeOperations.delete(sessionId);
         });
 
-      lockKey = null;
       return res.status(202).json({ success: true, status: 'started' });
     } catch (err) {
-      if (lockKey) activeOperations.delete(lockKey);
       return next(err);
+    } finally {
+      if (lockKey) activeOperations.delete(lockKey);
     }
   });
 
@@ -282,6 +278,7 @@ export function createApp(deps = {}) {
         return res.status(404).json({ error: 'Session not found or expired.', code: 'session_not_found' });
       }
       if (
+        activeOperations.has(sessionId) ||
         ['queued', 'scraping', 'enriching'].includes(session.status) ||
         session.import?.anilist?.status === 'importing'
       ) {
@@ -385,7 +382,13 @@ export function createApp(deps = {}) {
       return res.redirect(302, '/?anilist=expired');
     }
 
-    const session = await store.consumeSessionOAuthState(state);
+    let session;
+    try {
+      session = await store.consumeSessionOAuthState(state);
+    } catch (err) {
+      log.error(`AniList OAuth state lookup failed: ${err.message}`);
+      return res.redirect(302, '/?anilist=error');
+    }
     if (!session) {
       return res.redirect(302, '/?anilist=expired');
     }
@@ -417,6 +420,15 @@ export function createApp(deps = {}) {
         throw new ValidationError('Invalid session ID format.');
       }
 
+      if (activeOperations.has(sessionId)) {
+        return res.status(409).json({
+          error: 'Another operation is already starting for this session.',
+          code: 'operation_in_progress'
+        });
+      }
+      lockKey = sessionId;
+      activeOperations.add(lockKey);
+
       const session = await store.getSession(sessionId);
       if (!session) {
         return res.status(404).json({ error: 'Session not found or expired.', code: 'session_not_found' });
@@ -439,13 +451,6 @@ export function createApp(deps = {}) {
         return res.json({ success: true, status: currentImport });
       }
 
-      if (activeOperations.has(sessionId)) {
-        return res.status(409).json({
-          error: 'Another operation is already starting for this session.',
-          code: 'operation_in_progress'
-        });
-      }
-
       if (checkUpstreamCooldown(res, getCooldownMsFn, 'anilist', 'AniList')) {
         return;
       }
@@ -463,9 +468,6 @@ export function createApp(deps = {}) {
         if (Number.isInteger(sub?.al_id) && sub.al_id > 0) seenAlIds.add(sub.al_id);
       }
       const total = seenAlIds.size;
-
-      lockKey = sessionId;
-      activeOperations.add(lockKey);
 
       await store.updateSession(sessionId, {
         'import.anilist': {
@@ -529,14 +531,13 @@ export function createApp(deps = {}) {
         })
         .finally(async () => {
           await store.updateSession(sessionId, { 'oauth.anilistToken': null }).catch(() => {});
-          activeOperations.delete(sessionId);
         });
 
-      lockKey = null;
       return res.status(202).json({ success: true, status: 'started' });
     } catch (err) {
-      if (lockKey) activeOperations.delete(lockKey);
       return next(err);
+    } finally {
+      if (lockKey) activeOperations.delete(lockKey);
     }
   });
 

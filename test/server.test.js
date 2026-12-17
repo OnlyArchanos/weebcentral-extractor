@@ -7,6 +7,7 @@ import * as store from '../src/utils/store.js';
 import { createScrapeQueue } from '../src/queue.js';
 import { createApp, isValidUuid } from '../src/server.js';
 import { createRateLimiter, clearRateLimiters, stopRateLimiterTimers } from '../src/middleware/rateLimit.js';
+import { resetCooldowns } from '../src/utils/http.js';
 
 async function startTestServer(overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-srv-'));
@@ -673,6 +674,376 @@ test('Phase 4 matrix: config, dual-target enrich locks, malXml formats, OAuth ca
       });
     }
   } finally {
+    await cleanup();
+  }
+});
+
+test('GET /api/auth/anilist/callback redirects to /?anilist=error when consumeSessionOAuthState rejects', async () => {
+  const failingOAuthStore = {
+    ...store,
+    consumeSessionOAuthState: async () => {
+      throw new Error('Mongo read failure');
+    }
+  };
+  const { baseUrl, cleanup } = await startTestServer({
+    store: failingOAuthStore,
+    anilistOAuth: {
+      isConfigured: () => true,
+      generateState: () => 'a'.repeat(48),
+      buildAuthorizeUrl: (s) => `https://anilist.co/api/v2/oauth/authorize?state=${s}`,
+      exchangeCodeForToken: async () => ({ accessToken: 'tok', expiresIn: 3600 })
+    }
+  });
+
+  try {
+    const res = await fetch(`${baseUrl}/api/auth/anilist/callback?code=c1&state=${'a'.repeat(48)}`, {
+      redirect: 'manual'
+    });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/?anilist=error');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('server enforces cross-target 409 enrichment_in_progress and preserves status=complete when second target errors', async () => {
+  let holdMu = null;
+  let muSettled = Promise.resolve();
+  const { baseUrl, cleanup } = await startTestServer({
+    enrichFn: async (subs) => {
+      let mark;
+      muSettled = new Promise((r) => { mark = r; });
+      try {
+        await new Promise((r) => { holdMu = r; });
+        return subs.map((s) => ({ ...s, mu_id: 13, mu_title: s.title, mu_score: 1, mu_match_type: 'exact' }));
+      } finally {
+        mark();
+      }
+    },
+    anilistEnrichFn: async () => {
+      throw new Error('AniList upstream outage');
+    }
+  });
+
+  try {
+    const ex = await (await fetch(`${baseUrl}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U_CROSS/profiles' })
+    })).json();
+    const { sessionId } = ex;
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.status === 'ready') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const muRes = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'mangaupdates' })
+    });
+    assert.equal(muRes.status, 202);
+
+    const alWhileMu = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'anilist' })
+    });
+    assert.equal(alWhileMu.status, 409);
+    assert.equal((await alWhileMu.json()).code, 'enrichment_in_progress');
+
+    if (holdMu) {
+      const release = holdMu;
+      holdMu = null;
+      release();
+    }
+    await muSettled;
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.mangaupdates.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const alRes = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'anilist' })
+    });
+    assert.equal(alRes.status, 202);
+
+    let afterAlErr;
+    for (let i = 0; i < 30; i++) {
+      afterAlErr = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (afterAlErr.enrichment.anilist?.status === 'error') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(afterAlErr.enrichment.anilist.status, 'error');
+    assert.equal(afterAlErr.status, 'complete');
+  } finally {
+    if (holdMu) {
+      const release = holdMu;
+      holdMu = null;
+      release();
+    }
+    await muSettled;
+    await cleanup();
+  }
+});
+
+test('server returns 429 on anilist cooldown for /api/enrich anilist while allowing mangaupdates', async () => {
+  let cooldownAl = 4_000;
+  const { baseUrl, cleanup } = await startTestServer({
+    getCooldownMsFn: (upstream) => (upstream === 'anilist' ? cooldownAl : 0)
+  });
+
+  try {
+    const { sessionId } = await (await fetch(`${baseUrl}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U_COOL_AL/profiles' })
+    })).json();
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.status === 'ready') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const alCool = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'anilist' })
+    });
+    assert.equal(alCool.status, 429);
+    assert.equal(alCool.headers.get('retry-after'), '4');
+
+    const muAllowed = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'mangaupdates' })
+    });
+    assert.equal(muAllowed.status, 202);
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.mangaupdates.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  } finally {
+    cooldownAl = 0;
+    resetCooldowns();
+    await cleanup();
+  }
+});
+
+test('server enforces 409 import_in_progress on /api/enrich, 409 operation_in_progress on /api/update, and persists partial progress + clears token on import error', async () => {
+  let holdImport = null;
+  let importSettled = Promise.resolve();
+  let activeState = null;
+
+  const { baseUrl, cleanup } = await startTestServer({
+    anilistEnrichFn: async (subs) =>
+      subs.map((s) => ({ ...s, al_id: 30002, al_id_mal: 2, al_title: s.title, al_score: 1, al_match_type: 'exact' })),
+    anilistOAuth: {
+      isConfigured: () => true,
+      generateState: () => {
+        activeState = 'b'.repeat(48);
+        return activeState;
+      },
+      buildAuthorizeUrl: (s) => `https://anilist.co/api/v2/oauth/authorize?state=${s}`,
+      exchangeCodeForToken: async () => ({ accessToken: 'tok_partial', expiresIn: 3600 })
+    },
+    anilistImportFn: async () => {
+      let mark;
+      importSettled = new Promise((r) => { mark = r; });
+      try {
+        await new Promise((r) => { holdImport = r; });
+        const err = new Error('AniList rate limited');
+        err.progress = { current: 3, total: 5, added: 1, skipped: 1, failed: 1 };
+        throw err;
+      } finally {
+        mark();
+      }
+    }
+  });
+
+  try {
+    const { sessionId } = await (await fetch(`${baseUrl}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U_IMP_ERR/profiles' })
+    })).json();
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.status === 'ready') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'anilist' })
+    });
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.anilist.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    await fetch(`${baseUrl}/api/auth/anilist/login?sessionId=${sessionId}`, { redirect: 'manual' });
+    await fetch(`${baseUrl}/api/auth/anilist/callback?code=c1&state=${activeState}`, { redirect: 'manual' });
+
+    const impStart = await fetch(`${baseUrl}/api/import/anilist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId })
+    });
+    assert.equal(impStart.status, 202);
+
+    const enrWhileImp = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'mangaupdates' })
+    });
+    assert.equal(enrWhileImp.status, 409);
+    assert.equal((await enrWhileImp.json()).code, 'import_in_progress');
+
+    const updWhileImp = await fetch(`${baseUrl}/api/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, rejectedIndices: [], target: 'anilist' })
+    });
+    assert.equal(updWhileImp.status, 409);
+    assert.equal((await updWhileImp.json()).code, 'operation_in_progress');
+
+    if (holdImport) {
+      const release = holdImport;
+      holdImport = null;
+      release();
+    }
+    await importSettled;
+
+    let afterErr;
+    for (let i = 0; i < 30; i++) {
+      afterErr = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (afterErr.import.anilist?.status === 'error') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    assert.deepEqual(afterErr.import.anilist, {
+      status: 'error',
+      current: 3,
+      total: 5,
+      added: 1,
+      skipped: 1,
+      failed: 1,
+      error: 'AniList rate limited'
+    });
+    assert.equal(afterErr.anilistConnected, false);
+  } finally {
+    if (holdImport) {
+      const release = holdImport;
+      holdImport = null;
+      release();
+    }
+    await importSettled;
+    await cleanup();
+  }
+});
+
+test('activeOperations lock prevents TOCTOU races across await store.getSession and releases on early 404', async () => {
+  let holdGetSession = null;
+  let pauseNextGetSession = false;
+  const wrappedStore = {
+    ...store,
+    getSession: async (id, opts) => {
+      if (pauseNextGetSession) {
+        pauseNextGetSession = false;
+        await new Promise((r) => { holdGetSession = r; });
+      }
+      return store.getSession(id, opts);
+    }
+  };
+
+  const { baseUrl, cleanup } = await startTestServer({ store: wrappedStore });
+  try {
+    const { sessionId } = await (await fetch(`${baseUrl}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U_TOCTOU/profiles' })
+    })).json();
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.status === 'ready') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    pauseNextGetSession = true;
+    const firstReq = fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'mangaupdates' })
+    });
+
+    for (let i = 0; i < 30 && !holdGetSession; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(holdGetSession);
+
+    const [raceEnr, raceImp, raceUpd] = await Promise.all([
+      fetch(`${baseUrl}/api/enrich`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId, target: 'anilist' })
+      }),
+      fetch(`${baseUrl}/api/import/anilist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId })
+      }),
+      fetch(`${baseUrl}/api/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId, rejectedIndices: [] })
+      })
+    ]);
+    assert.equal(raceEnr.status, 409);
+    assert.equal((await raceEnr.json()).code, 'operation_in_progress');
+    assert.equal(raceImp.status, 409);
+    assert.equal((await raceImp.json()).code, 'operation_in_progress');
+    assert.equal(raceUpd.status, 409);
+    assert.equal((await raceUpd.json()).code, 'operation_in_progress');
+
+    holdGetSession();
+    holdGetSession = null;
+    const firstRes = await firstReq;
+    assert.equal(firstRes.status, 202);
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.mangaupdates.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    // Early 404 must release activeOperations so subsequent request still gets 404, not 409
+    const missingId = '550e8400-e29b-41d4-a716-446655440000';
+    assert.equal((await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: missingId, target: 'mangaupdates' })
+    })).status, 404);
+    assert.equal((await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: missingId, target: 'mangaupdates' })
+    })).status, 404);
+  } finally {
+    if (holdGetSession) holdGetSession();
     await cleanup();
   }
 });

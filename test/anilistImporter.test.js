@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { importToAniList } from '../src/utils/anilistImporter.js';
 import { resetCooldowns } from '../src/utils/http.js';
-import { OAuthExpiredError, RateLimitError } from '../src/utils/errors.js';
+import { OAuthExpiredError, RateLimitError, UpstreamHttpError } from '../src/utils/errors.js';
 
 const mockRes = (body, status = 200, headers = {}) => ({
   status,
@@ -161,5 +161,35 @@ test('Phase 3 matrix: importer input validation, multi-list skip, partial failur
         OAuthExpiredError
       );
     });
+  }
+});
+
+test('importToAniList throws UpstreamHttpError and sends zero mutations when MediaListCollection is malformed or missing on HTTP 200', async () => {
+  const payloads = [
+    {},
+    { data: {} },
+    { data: { MediaListCollection: null } },
+    { data: { MediaListCollection: { lists: null } } },
+    { data: { MediaListCollection: { lists: 'not-an-array' } } }
+  ];
+
+  for (const body of payloads) {
+    let mutCalls = 0;
+    await assert.rejects(
+      () =>
+        importToAniList([{ title: 'Berserk', al_id: 30002 }], 'tok_live', null, {
+          delayMs: 0,
+          sleepImpl: async () => {},
+          fetchImpl: async (_u, init) => {
+            const { query } = JSON.parse(init.body);
+            if (query.includes('Viewer')) return mockRes({ data: { Viewer: { id: 1 } } });
+            if (query.includes('MediaListCollection')) return mockRes(body, 200);
+            mutCalls++;
+            return mockRes({ data: { SaveMediaListEntry: { id: 1 } } });
+          }
+        }),
+      (err) => err instanceof UpstreamHttpError && err.upstream === 'anilist'
+    );
+    assert.equal(mutCalls, 0);
   }
 });

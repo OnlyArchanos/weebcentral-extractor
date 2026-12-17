@@ -43,3 +43,15 @@ AniList allows **only one exact Redirect URI per Client ID**. Create two Develop
 - **Render App:** Redirect URI = `https://<your-app>.onrender.com/api/auth/anilist/callback`
 
 `Verify with AniList` and `MAL XML` export work **without** configuring any `ANILIST_*` variables.
+
+## Deploying on Render
+
+1. Create a **Node Web Service** pointing to this repository.
+2. **Build Command:** `npm install`
+3. **Start Command:** `npm start`
+4. **Health Check Path:** `/health`
+5. Add `MONGODB_URI` (MongoDB Atlas connection string) in Environment Variables, plus optional `ANILIST_CLIENT_ID`, `ANILIST_CLIENT_SECRET`, and `ANILIST_REDIRECT_URI` (see **AniList OAuth Setup (Local vs Render)** above).
+
+## License
+
+MIT

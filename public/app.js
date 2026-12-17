@@ -299,7 +299,10 @@ async function handleExtract(e) {
 
 function startScrapePolling(sessionId) {
   stopScrapePolling();
+  let inFlight = false;
   state.scrapePollTimer = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
     try {
       const res = await fetch(`/api/session/${sessionId}?summary=1`);
       if (!res.ok) {
@@ -333,6 +336,8 @@ function startScrapePolling(sessionId) {
       const msg = 'Lost connection to server while checking progress.';
       setErrorBanner(msg);
       showNotification(msg, 'error');
+    } finally {
+      inFlight = false;
     }
   }, 1000);
 }
@@ -532,7 +537,10 @@ async function startEnrichment(target) {
 
 function startEnrichPolling(target, modal, fill, count, eta) {
   stopEnrichPolling();
+  let inFlight = false;
   state.enrichPollTimer = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
     try {
       const res = await fetch(`/api/session/${state.sessionId}?summary=1`);
       if (!res.ok) {
@@ -565,6 +573,8 @@ function startEnrichPolling(target, modal, fill, count, eta) {
       stopEnrichPolling();
       modal.classList.add('hidden');
       showNotification('Lost connection to server.', 'error');
+    } finally {
+      inFlight = false;
     }
   }, 1000);
 }
@@ -580,6 +590,7 @@ async function startAniListImport() {
 
   state.isImporting = true;
   syncActionButtons();
+  setErrorBanner(null);
   setImportBanner(null);
 
   fill.style.width = '0%';
@@ -612,7 +623,10 @@ async function startAniListImport() {
 
 function startImportPolling(modal, fill, count, addedEl, skippedEl, failedEl) {
   stopImportPolling();
+  let inFlight = false;
   state.importPollTimer = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
     try {
       const res = await fetch(`/api/session/${state.sessionId}?summary=1`);
       if (!res.ok) {
@@ -659,6 +673,8 @@ function startImportPolling(modal, fill, count, addedEl, skippedEl, failedEl) {
       syncActionButtons();
       modal.classList.add('hidden');
       setImportBanner('Lost connection to server while importing.', true);
+    } finally {
+      inFlight = false;
     }
   }, 1000);
 }
