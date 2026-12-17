@@ -55,3 +55,33 @@ test('frontend includes AniList dual verification, MAL XML button, OAuth redirec
   }
   assert.equal(/\binnerHTML\b/.test(appJs), false);
 });
+
+test('Phase 4 matrix: frontend DOM contracts, security rules, and docs/gitignore checks (25 cases)', async (t) => {
+  const readme = fs.readFileSync(path.resolve('README.md'), 'utf8');
+  const gitignore = fs.readFileSync(path.resolve('.gitignore'), 'utf8');
+
+  const htmlIds = [
+    'id="step1Group"', 'id="step2Group"', 'id="anilistImportBtn"', 'id="downloadMalXmlBtn"',
+    'id="downloadMuTxtBtn"', 'id="importModal"', 'id="importFill"', 'id="importCount"',
+    'id="importAdded"', 'id="importSkipped"', 'id="importFailed"', 'id="importBanner"',
+    'id="enrichModalDesc"', 'https://anilist.co', 'https://myanimelist.net/import.php',
+    'https://mangafire.to/user/list/import', 'https://comix.to/user/bookmarks?tab=import'
+  ];
+  for (const needle of htmlIds) {
+    await t.test(`index.html contains ${needle}`, () => assert.ok(indexHtml.includes(needle)));
+  }
+
+  for (const rule of ['.verify-grid', '.btn-export.verified', '.import-banner', '.import-stats', '.guide-header.anilist']) {
+    await t.test(`styles.css defines ${rule}`, () => assert.ok(stylesCss.includes(rule)));
+  }
+
+  await t.test('.gitignore ignores cache_anilist.json', () => assert.ok(gitignore.includes('cache_anilist.json')));
+  await t.test('README documents ANILIST_CLIENT_ID and ANILIST_REDIRECT_URI', () => {
+    assert.ok(readme.includes('ANILIST_CLIENT_ID'));
+    assert.ok(readme.includes('ANILIST_REDIRECT_URI'));
+  });
+  await t.test('app.js scopes downloads to .btn-export[data-file]', () => {
+    assert.ok(appJs.includes('.btn-export[data-file]'));
+    assert.ok(appJs.includes('syncActionButtons()'));
+  });
+});

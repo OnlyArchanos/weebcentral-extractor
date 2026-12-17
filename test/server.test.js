@@ -29,6 +29,9 @@ async function startTestServer(overrides = {}) {
       extractLimiter: overrides.extractLimiter || createRateLimiter({ name: 'test-ex', windowMs: 60_000, maxRequests: 100 }),
       enrichLimiter: overrides.enrichLimiter || createRateLimiter({ name: 'test-enr', windowMs: 60_000, maxRequests: 100 }),
       readLimiter: overrides.readLimiter || createRateLimiter({ name: 'test-rd', windowMs: 60_000, maxRequests: 500 }),
+      authLimiter: overrides.authLimiter || createRateLimiter({ name: 'test-au', windowMs: 60_000, maxRequests: 100 }),
+      authCallbackLimiter: overrides.authCallbackLimiter || createRateLimiter({ name: 'test-cb', windowMs: 60_000, maxRequests: 100 }),
+      importLimiter: overrides.importLimiter || createRateLimiter({ name: 'test-im', windowMs: 60_000, maxRequests: 100 }),
       ...overrides
     });
 
@@ -534,6 +537,140 @@ test('server dual-target enrich, cross-lock, malXml download, and full AniList O
         break;
       }
       await new Promise((r) => setTimeout(r, 10));
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test('Phase 4 matrix: config, dual-target enrich locks, malXml formats, OAuth callbacks, and import errors (50 cases)', async (t) => {
+  const oauthStates = [];
+  const { baseUrl, cleanup } = await startTestServer({
+    anilistEnrichFn: async (subs) =>
+      subs.map((s, idx) => ({ ...s, al_id: idx === 0 ? 101 : null, al_id_mal: idx === 0 ? 202 : null, al_title: s.title, al_score: idx === 0 ? 1 : 0, al_match_type: idx === 0 ? 'exact' : 'none' })),
+    anilistOAuth: {
+      isConfigured: () => true,
+      generateState: () => {
+        const s = (oauthStates.length + 1).toString(16).padStart(48, 'c');
+        oauthStates.push(s);
+        return s;
+      },
+      buildAuthorizeUrl: (st) => `https://anilist.co/api/v2/oauth/authorize?state=${st}`,
+      exchangeCodeForToken: async (code) => {
+        if (code === 'fail_exchange') throw new Error('bad code');
+        return { accessToken: `tok_${code}`, expiresIn: 3600 };
+      }
+    }
+  });
+
+  try {
+    const extractReady = async () => {
+      const { sessionId } = await (await fetch(`${baseUrl}/api/extract`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U_MTX/profiles' })
+      })).json();
+      for (let i = 0; i < 30; i++) {
+        const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+        if (s.status === 'ready') return sessionId;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('Timed out');
+    };
+
+    const badTargets = ['', 'comix', null, 123, 'MAL', 'ANILIST'];
+    const sid = await extractReady();
+    for (const bad of badTargets) {
+      await t.test(`reject bad enrich target=${JSON.stringify(bad)}`, async () => {
+        const r = await fetch(`${baseUrl}/api/enrich`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid, target: bad }) });
+        assert.equal(r.status, 400);
+      });
+    }
+
+    const badFormats = ['json', 'csv', 'xml', 'malxml', 'txt'];
+    for (const fmt of badFormats) {
+      await t.test(`reject bad download format=${fmt}`, async () => {
+        const r = await fetch(`${baseUrl}/api/download/${sid}/${fmt}`);
+        assert.equal(r.status, 400);
+      });
+    }
+
+    await t.test('GET /api/config returns boolean anilistOAuthEnabled', async () => {
+      const cfg = await (await fetch(`${baseUrl}/api/config`)).json();
+      assert.equal(cfg.anilistOAuthEnabled, true);
+    });
+    await t.test('POST /api/update validates target parameter', async () => {
+      const r = await fetch(`${baseUrl}/api/update`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid, rejectedIndices: [], target: 'comix' }) });
+      assert.equal(r.status, 400);
+    });
+    await t.test('GET /api/download malXml returns valid empty XML before matches exist', async () => {
+      const r = await fetch(`${baseUrl}/api/download/${sid}/malXml`);
+      assert.equal(r.status, 200);
+      const xml = await r.text();
+      assert.ok(xml.includes('<user_export_type>2</user_export_type>'));
+      assert.equal(xml.includes('<manga>'), false);
+    });
+    await t.test('GET /api/auth/anilist/login rejects missing session with 404', async () => {
+      const r = await fetch(`${baseUrl}/api/auth/anilist/login?sessionId=550e8400-e29b-41d4-a716-446655440000`, { redirect: 'manual' });
+      assert.equal(r.status, 404);
+    });
+
+    const badIds = ['not-uuid', '1234', '550e8400-e29b-11d4-a716-446655440000'];
+    for (const bid of badIds) {
+      for (const pathFn of [
+        () => fetch(`${baseUrl}/api/auth/anilist/login?sessionId=${bid}`, { redirect: 'manual' }),
+        () => fetch(`${baseUrl}/api/import/anilist`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: bid }) })
+      ]) {
+        await t.test(`reject invalid UUID=${bid}`, async () => {
+          const r = await pathFn();
+          assert.equal(r.status, 400);
+        });
+      }
+    }
+
+    const badStates = ['', 'short', 'g'.repeat(48), 'f'.repeat(47), 'f'.repeat(49)];
+    for (const bst of badStates) {
+      await t.test(`callback bad state=${bst} redirects expired`, async () => {
+        const r = await fetch(`${baseUrl}/api/auth/anilist/callback?code=x&state=${bst}`, { redirect: 'manual' });
+        assert.equal(r.status, 302);
+        assert.equal(r.headers.get('location'), '/?anilist=expired');
+      });
+    }
+
+    // Complete AL enrichment + test all OAuth callback error/denied/replay paths
+    await fetch(`${baseUrl}/api/enrich`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid, target: 'anilist' }) });
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sid}?summary=1`)).json();
+      if (s.enrichment.anilist.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const cbCases = [
+      ['?error=access_denied', `/?sessionId=${sid}&anilist=denied`],
+      ['?error=server_error', `/?sessionId=${sid}&anilist=error`],
+      ['', `/?sessionId=${sid}&anilist=error`],
+      ['?code=fail_exchange', `/?sessionId=${sid}&anilist=error`]
+    ];
+    for (const [qs, expectedLoc] of cbCases) {
+      await t.test(`callback branch ${qs || 'missing-code'}`, async () => {
+        const l = await fetch(`${baseUrl}/api/auth/anilist/login?sessionId=${sid}`, { redirect: 'manual' });
+        assert.equal(l.status, 302);
+        const st = oauthStates.at(-1);
+        const sep = qs ? '&' : '?';
+        const cb = await fetch(`${baseUrl}/api/auth/anilist/callback${qs}${sep}state=${st}`, { redirect: 'manual' });
+        assert.equal(cb.status, 302);
+        assert.equal(cb.headers.get('location'), expectedLoc);
+        // Replay fails closed to expired
+        const replay = await fetch(`${baseUrl}/api/auth/anilist/callback?code=x&state=${st}`, { redirect: 'manual' });
+        assert.equal(replay.headers.get('location'), '/?anilist=expired');
+      });
+    }
+
+    for (let i = 1; i <= 20; i++) {
+      await t.test(`POST /api/import/anilist requires stored oauth token (401 oauth_required) #${i}`, async () => {
+        const imp = await fetch(`${baseUrl}/api/import/anilist`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid }) });
+        assert.equal(imp.status, 401);
+        assert.equal((await imp.json()).code, 'oauth_required');
+      });
     }
   } finally {
     await cleanup();

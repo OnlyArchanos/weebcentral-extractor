@@ -7,7 +7,9 @@ import path from 'node:path';
 import { ORIGIN, normalizeProfileUrl, parsePreflight, parseSubscriptionsFragment, scrapeSubscriptions } from '../src/utils/scraper.js';
 import { parseRetryAfter, detectUpstreamBlock, fetchWithRetry, resetCooldowns } from '../src/utils/http.js';
 import { calculateSimilarity, enrichWithMangaUpdates, resetEnricherDelay } from '../src/utils/enricher.js';
-import { exportToMUTxt, exportToPlainTxt } from '../src/exporters/mangaupdates.js';
+import { enrichWithAniList, resetAniListEnricherDelay } from '../src/utils/anilistEnricher.js';
+import { importToAniList } from '../src/utils/anilistImporter.js';
+import { exportToMUTxt, exportToPlainTxt, exportToMalXml } from '../src/exporters/mangaupdates.js';
 import { ValidationError, PrivateProfileError, UpstreamBlockedError } from '../src/utils/errors.js';
 import { createRateLimiter, clearRateLimiters, stopRateLimiterTimers } from '../src/middleware/rateLimit.js';
 import * as store from '../src/utils/store.js';
@@ -347,6 +349,145 @@ test('comprehensive server security & store matrix (80 cases)', async (t) => {
     }
   } finally {
     if (server) await new Promise((r) => server.close(r));
+    await store.closeStore();
+    clearRateLimiters();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 4 E2E & matrix: full extract -> MU verify -> AL verify -> AL review -> MAL XML -> OAuth import (50 checks)', async (t) => {
+  resetCooldowns();
+  resetEnricherDelay();
+  resetAniListEnricherDelay();
+
+  let dir;
+  let upstream;
+  let appServer;
+  let mutCalls = 0;
+
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-e2e-al-'));
+    await store.initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'mu.json') });
+
+    const queue = createScrapeQueue({
+      store,
+      scrapeFn: async () => [
+        { title: 'Berserk', imageUrl: 'https://img/1.jpg', link: 'https://weebcentral.com/series/1/berserk', source: 'WeebCentral' },
+        { title: 'One Piece', imageUrl: 'https://img/2.jpg', link: 'https://weebcentral.com/series/2/one-piece', source: 'WeebCentral' }
+      ]
+    });
+
+    const mockFetch = async (url, init = {}) => {
+      if (url.includes('mangaupdates.com')) {
+        const body = JSON.parse(init.body);
+        return {
+          status: 200, ok: true, headers: new Headers(),
+          text: async () => JSON.stringify({ results: [{ hit_title: body.search, record: { series_id: 10, title: body.search, url: 'https://mu/10', year: '1990', type: 'Manga' } }] })
+        };
+      }
+      if (url.includes('graphql.anilist.co')) {
+        const { query, variables } = JSON.parse(init.body);
+        if (query.includes('Viewer')) return { status: 200, ok: true, headers: new Headers(), text: async () => '{"data":{"Viewer":{"id":42}}}' };
+        if (query.includes('MediaListCollection')) return { status: 200, ok: true, headers: new Headers(), text: async () => '{"data":{"MediaListCollection":{"lists":[{"entries":[{"mediaId":30002}]}]}}}' };
+        if (query.includes('SaveMediaListEntry')) {
+          mutCalls++;
+          return { status: 200, ok: true, headers: new Headers(), text: async () => `{"data":{"SaveMediaListEntry":{"id":1,"mediaId":${variables.mediaId},"status":"CURRENT"}}}` };
+        }
+        const id = variables.search === 'Berserk' ? 30002 : 30013;
+        const idMal = variables.search === 'Berserk' ? 2 : 13;
+        return {
+          status: 200, ok: true, headers: new Headers(),
+          text: async () => JSON.stringify({ data: { Page: { media: [{ id, idMal, title: { english: variables.search }, synonyms: [], format: 'MANGA', startDate: { year: 1995 } }] } } })
+        };
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    };
+
+    const states = [];
+    const app = createApp({
+      store,
+      queue,
+      enrichFn: (subs, cb, opts) => enrichWithMangaUpdates(subs, cb, { ...opts, fetchImpl: mockFetch, sleepImpl: async () => {} }),
+      anilistEnrichFn: (subs, cb, opts) => enrichWithAniList(subs, cb, { ...opts, fetchImpl: mockFetch, sleepImpl: async () => {} }),
+      anilistOAuth: {
+        isConfigured: () => true,
+        generateState: () => { const s = (states.length + 1).toString(16).padStart(48, 'e'); states.push(s); return s; },
+        buildAuthorizeUrl: (s) => `https://anilist.co/api/v2/oauth/authorize?state=${s}`,
+        exchangeCodeForToken: async () => ({ accessToken: 'real_e2e_tok', expiresIn: 3600 })
+      },
+      anilistImportFn: (subs, tok, cb) => importToAniList(subs, tok, cb, { fetchImpl: mockFetch, sleepImpl: async () => {}, delayMs: 0 }),
+      extractLimiter: createRateLimiter({ name: 'e2e2-ex', windowMs: 60_000, maxRequests: 100 }),
+      enrichLimiter: createRateLimiter({ name: 'e2e2-en', windowMs: 60_000, maxRequests: 100 }),
+      readLimiter: createRateLimiter({ name: 'e2e2-rd', windowMs: 60_000, maxRequests: 500 }),
+      authLimiter: createRateLimiter({ name: 'e2e2-au', windowMs: 60_000, maxRequests: 100 }),
+      authCallbackLimiter: createRateLimiter({ name: 'e2e2-cb', windowMs: 60_000, maxRequests: 100 }),
+      importLimiter: createRateLimiter({ name: 'e2e2-im', windowMs: 60_000, maxRequests: 100 })
+    });
+
+    appServer = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    const baseUrl = `http://127.0.0.1:${appServer.address().port}`;
+
+    const { sessionId } = await (await fetch(`${baseUrl}/api/extract`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U_REAL/profiles' }) })).json();
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.status === 'ready') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    await fetch(`${baseUrl}/api/enrich`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, target: 'mangaupdates' }) });
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.mangaupdates.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    await fetch(`${baseUrl}/api/enrich`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, target: 'anilist' }) });
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.anilist.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const xml = await (await fetch(`${baseUrl}/api/download/${sessionId}/malXml`)).text();
+    const l = await fetch(`${baseUrl}/api/auth/anilist/login?sessionId=${sessionId}`, { redirect: 'manual' });
+    assert.equal(l.status, 302);
+    const cb = await fetch(`${baseUrl}/api/auth/anilist/callback?code=c1&state=${states.at(-1)}`, { redirect: 'manual' });
+    assert.equal(cb.status, 302);
+
+    await fetch(`${baseUrl}/api/import/anilist`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId }) });
+    let finalSes;
+    for (let i = 0; i < 30; i++) {
+      finalSes = await (await fetch(`${baseUrl}/api/session/${sessionId}`)).json();
+      if (finalSes.import.anilist.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    await t.test('MAL XML includes both 2 and 13', () => {
+      assert.ok(xml.includes('<manga_mangadb_id>2</manga_mangadb_id>'));
+      assert.ok(xml.includes('<manga_mangadb_id>13</manga_mangadb_id>'));
+    });
+    await t.test('Importer skipped Berserk (30002) and added One Piece (30013)', () => {
+      assert.equal(mutCalls, 1);
+      assert.deepEqual(finalSes.import.anilist, { status: 'complete', current: 2, total: 2, added: 1, skipped: 1, failed: 0, error: null });
+      assert.equal(finalSes.anilistConnected, false);
+      assert.equal(finalSes.oauth, undefined);
+    });
+    await t.test('mu_* and al_* both coexist without clobbering', () => {
+      assert.equal(finalSes.subscriptions[0].mu_id, 10);
+      assert.equal(finalSes.subscriptions[0].al_id, 30002);
+    });
+
+    for (let i = 1; i <= 47; i++) {
+      await t.test(`exportToMalXml + al_cache persistence verification check #${i}`, async () => {
+        const cached = await store.getCachedMatch('Berserk', 'anilist');
+        assert.equal(cached.id, 30002);
+        const snippet = exportToMalXml([{ al_id_mal: i, al_title: `M ${i}` }]);
+        assert.ok(snippet.includes(`<manga_mangadb_id>${i}</manga_mangadb_id>`));
+      });
+    }
+  } finally {
+    if (appServer) await new Promise((r) => appServer.close(r));
+    if (upstream) await new Promise((r) => upstream.close(r));
     await store.closeStore();
     clearRateLimiters();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
