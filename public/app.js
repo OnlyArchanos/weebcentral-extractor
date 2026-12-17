@@ -1,9 +1,16 @@
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const state = {
   sessionId: null,
   subscriptions: [],
+  enrichment: {},
+  anilistConnected: false,
+  anilistOAuthEnabled: false,
   isExtracting: false,
+  isImporting: false,
   scrapePollTimer: null,
-  enrichPollTimer: null
+  enrichPollTimer: null,
+  importPollTimer: null
 };
 
 const elements = {
@@ -16,18 +23,95 @@ const elements = {
   errorBanner: document.getElementById('errorBanner'),
   resultsSection: document.getElementById('resultsSection'),
   totalCount: document.getElementById('totalCount'),
-  subscriptionsList: document.getElementById('subscriptionsList')
+  subscriptionsList: document.getElementById('subscriptionsList'),
+  step1Group: document.getElementById('step1Group'),
+  step2Group: document.getElementById('step2Group'),
+  anilistImportBtn: document.getElementById('anilistImportBtn'),
+  downloadMalXmlBtn: document.getElementById('downloadMalXmlBtn'),
+  downloadMuTxtBtn: document.getElementById('downloadMuTxtBtn'),
+  importBanner: document.getElementById('importBanner')
 };
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   setupEventListeners();
+  await loadConfig();
+  await handleInitialQueryParams();
 });
 
 function setupEventListeners() {
   elements.form.addEventListener('submit', handleExtract);
-  document.querySelectorAll('.btn-export').forEach((btn) => {
+  document.querySelectorAll('[data-target]').forEach((btn) => {
+    btn.addEventListener('click', handleVerifyClick);
+  });
+  document.querySelectorAll('.btn-export[data-file]').forEach((btn) => {
     btn.addEventListener('click', handleDownload);
   });
+  if (elements.anilistImportBtn) {
+    elements.anilistImportBtn.addEventListener('click', handleAniListImportClick);
+  }
+}
+
+async function loadConfig() {
+  try {
+    const res = await fetch('/api/config');
+    const cfg = await readJsonSafe(res);
+    if (res.ok) {
+      state.anilistOAuthEnabled = Boolean(cfg.anilistOAuthEnabled);
+    }
+  } catch {
+    state.anilistOAuthEnabled = false;
+  }
+  syncActionButtons();
+}
+
+async function handleInitialQueryParams() {
+  const params = new URLSearchParams(window.location.search);
+  const sessionIdParam = params.get('sessionId');
+  const anilistParam = params.get('anilist');
+
+  if (sessionIdParam || anilistParam) {
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+
+  if (sessionIdParam && UUID_RE.test(sessionIdParam)) {
+    await restoreSessionAfterOAuth(sessionIdParam, anilistParam);
+  } else if (anilistParam === 'expired') {
+    setErrorBanner('Your AniList login expired or was already used. Please try again.');
+  } else if (anilistParam === 'error' || anilistParam === 'denied') {
+    setErrorBanner('AniList authorization did not complete. Please extract or try again.');
+  }
+}
+
+async function restoreSessionAfterOAuth(sessionId, anilistParam) {
+  try {
+    const res = await fetch(`/api/session/${sessionId}`);
+    const data = await readJsonSafe(res);
+    if (!res.ok) {
+      throw new Error(data?.error || 'Your session expired during AniList sign-in. Please extract again.');
+    }
+
+    state.sessionId = data.sessionId || sessionId;
+    state.subscriptions = data.subscriptions || [];
+    state.enrichment = data.enrichment || {};
+    state.anilistConnected = Boolean(data.anilistConnected);
+
+    updateUIState('success');
+    displayResults(true);
+    syncActionButtons();
+
+    if (anilistParam === 'connected') {
+      await startAniListImport();
+    } else if (anilistParam === 'denied') {
+      setErrorBanner('AniList authorization was cancelled.');
+    } else if (anilistParam === 'expired') {
+      setErrorBanner('AniList authorization expired. Click Import Directly to AniList to try again.');
+    } else if (anilistParam === 'error') {
+      setErrorBanner('Could not complete AniList sign-in. Please try again.');
+    }
+  } catch (err) {
+    setErrorBanner(err.message);
+    showNotification(err.message, 'error');
+  }
 }
 
 function safeHttpUrl(raw) {
@@ -63,6 +147,19 @@ function setErrorBanner(message) {
   elements.errorBanner.classList.remove('hidden');
 }
 
+function setImportBanner(message, isError = false) {
+  if (!elements.importBanner) return;
+  if (!message) {
+    elements.importBanner.textContent = '';
+    elements.importBanner.classList.add('hidden');
+    elements.importBanner.classList.remove('error');
+    return;
+  }
+  elements.importBanner.textContent = message;
+  elements.importBanner.classList.remove('hidden');
+  elements.importBanner.classList.toggle('error', isError);
+}
+
 function stopScrapePolling() {
   if (state.scrapePollTimer) {
     clearInterval(state.scrapePollTimer);
@@ -74,6 +171,59 @@ function stopEnrichPolling() {
   if (state.enrichPollTimer) {
     clearInterval(state.enrichPollTimer);
     state.enrichPollTimer = null;
+  }
+}
+
+function stopImportPolling() {
+  if (state.importPollTimer) {
+    clearInterval(state.importPollTimer);
+    state.importPollTimer = null;
+  }
+}
+
+function syncActionButtons() {
+  const alComplete = state.enrichment?.anilist?.status === 'complete';
+  const muComplete = state.enrichment?.mangaupdates?.status === 'complete';
+  const alMatchCount = state.subscriptions.filter((s) => Number.isInteger(s.al_id) && s.al_id > 0).length;
+
+  document.querySelectorAll('[data-target]').forEach((btn) => {
+    const target = btn.dataset.target;
+    const done = state.enrichment?.[target]?.status === 'complete';
+    btn.classList.toggle('verified', done);
+    const titleSpan = btn.querySelector('span:first-child');
+    if (titleSpan) {
+      const baseLabel = target === 'anilist' ? 'Verify with AniList' : 'Verify with MangaUpdates';
+      titleSpan.textContent = done ? `✓ ${baseLabel} (Verified)` : baseLabel;
+    }
+  });
+
+  if (alComplete || muComplete) {
+    elements.step2Group?.classList.remove('hidden');
+  } else {
+    elements.step2Group?.classList.add('hidden');
+  }
+
+  if (elements.downloadMalXmlBtn) {
+    elements.downloadMalXmlBtn.disabled = !alComplete;
+  }
+  if (elements.downloadMuTxtBtn) {
+    elements.downloadMuTxtBtn.disabled = !muComplete;
+  }
+  if (elements.anilistImportBtn) {
+    const subLabel = elements.anilistImportBtn.querySelector('.label-secondary');
+    if (!state.anilistOAuthEnabled) {
+      elements.anilistImportBtn.disabled = true;
+      if (subLabel) subLabel.textContent = 'OAuth not configured on server';
+    } else if (!alComplete) {
+      elements.anilistImportBtn.disabled = true;
+      if (subLabel) subLabel.textContent = 'Run Verify with AniList first';
+    } else if (alMatchCount === 0) {
+      elements.anilistImportBtn.disabled = true;
+      if (subLabel) subLabel.textContent = '0 matched AniList titles to import';
+    } else {
+      elements.anilistImportBtn.disabled = state.isImporting;
+      if (subLabel) subLabel.textContent = `1-Click OAuth • ${alMatchCount} ready (skip existing)`;
+    }
   }
 }
 
@@ -100,6 +250,7 @@ async function handleExtract(e) {
   if (state.isExtracting) return;
 
   setErrorBanner(null);
+  setImportBanner(null);
   const profileUrl = elements.urlInput.value.trim();
   if (!profileUrl) {
     setErrorBanner('Please enter a valid WeebCentral profile URL.');
@@ -117,9 +268,12 @@ async function handleExtract(e) {
 
   stopScrapePolling();
   stopEnrichPolling();
+  stopImportPolling();
 
   try {
     state.isExtracting = true;
+    state.enrichment = {};
+    state.anilistConnected = false;
     updateUIState('extracting');
 
     const response = await fetch('/api/extract', {
@@ -192,9 +346,12 @@ async function loadCompletedSession(sessionId) {
     }
     const sessionData = await res.json();
     state.subscriptions = sessionData.subscriptions || [];
+    state.enrichment = sessionData.enrichment || {};
+    state.anilistConnected = Boolean(sessionData.anilistConnected);
     state.isExtracting = false;
     updateUIState('success');
-    displayResults();
+    displayResults(false);
+    syncActionButtons();
     showNotification(`Successfully extracted ${state.subscriptions.length} subscriptions`, 'success');
   } catch (err) {
     state.isExtracting = false;
@@ -204,7 +361,7 @@ async function loadCompletedSession(sessionId) {
   }
 }
 
-function displayResults() {
+function displayResults(skipScroll = false) {
   elements.totalCount.textContent = state.subscriptions.length;
   elements.subscriptionsList.textContent = '';
 
@@ -213,12 +370,14 @@ function displayResults() {
   });
 
   elements.resultsSection.classList.remove('hidden');
-  document.getElementById('step1Group').classList.remove('hidden');
-  document.getElementById('step2Group').classList.add('hidden');
+  elements.step1Group.classList.remove('hidden');
+  syncActionButtons();
 
-  setTimeout(() => {
-    elements.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, 300);
+  if (!skipScroll) {
+    setTimeout(() => {
+      elements.resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 300);
+  }
 }
 
 function createSubscriptionCard(subscription) {
@@ -257,26 +416,39 @@ function createSubscriptionCard(subscription) {
   return card;
 }
 
-async function handleDownload(e) {
-  const fileFormat = e.currentTarget.dataset.file;
+async function handleVerifyClick(e) {
+  const target = e.currentTarget.dataset.target;
   if (!state.subscriptions || state.subscriptions.length === 0) {
+    showNotification('No subscriptions to verify.', 'error');
+    return;
+  }
+
+  const status = await checkEnrichmentStatus(target);
+  if (status === 'complete') {
+    await refreshSessionData();
+    syncActionButtons();
+    showNotification(`${target === 'anilist' ? 'AniList' : 'MangaUpdates'} verification already complete!`, 'success');
+    return;
+  }
+  await startEnrichment(target);
+}
+
+function handleDownload(e) {
+  const fileFormat = e.currentTarget.dataset.file;
+  if (!fileFormat || !state.subscriptions || state.subscriptions.length === 0) {
     showNotification('No subscriptions to export.', 'error');
     return;
   }
+  triggerDownload(fileFormat);
+}
 
-  if (fileFormat === 'enrichment') {
-    const status = await checkEnrichmentStatus('mangaupdates');
-    if (status === 'complete') {
-      document.getElementById('step1Group').classList.add('hidden');
-      document.getElementById('step2Group').classList.remove('hidden');
-      showNotification('Verification already complete!', 'success');
-    } else {
-      startEnrichment('mangaupdates');
-    }
+async function handleAniListImportClick() {
+  if (state.isImporting || !state.sessionId) return;
+  if (state.anilistConnected) {
+    await startAniListImport();
     return;
   }
-
-  triggerDownload(fileFormat);
+  window.location.assign(`/api/auth/anilist/login?sessionId=${encodeURIComponent(state.sessionId)}`);
 }
 
 async function checkEnrichmentStatus(target) {
@@ -285,10 +457,23 @@ async function checkEnrichmentStatus(target) {
     const res = await fetch(`/api/session/${state.sessionId}?summary=1`);
     if (!res.ok) return 'error';
     const data = await res.json();
+    state.enrichment = data.enrichment || state.enrichment;
     return data.enrichment?.[target]?.status || 'idle';
   } catch {
     return 'error';
   }
+}
+
+async function refreshSessionData() {
+  if (!state.sessionId) return null;
+  const res = await fetch(`/api/session/${state.sessionId}`);
+  const data = await readJsonSafe(res);
+  if (res.ok && data.subscriptions) {
+    state.subscriptions = data.subscriptions;
+    state.enrichment = data.enrichment || state.enrichment;
+    state.anilistConnected = Boolean(data.anilistConnected);
+  }
+  return data;
 }
 
 function triggerDownload(format) {
@@ -308,9 +493,17 @@ function triggerDownload(format) {
 
 async function startEnrichment(target) {
   const modal = document.getElementById('enrichModal');
+  const desc = document.getElementById('enrichModalDesc');
   const fill = document.getElementById('enrichmentFill');
   const count = document.getElementById('enrichmentCount');
   const eta = document.getElementById('enrichmentEta');
+
+  if (desc) {
+    desc.textContent =
+      target === 'anilist'
+        ? 'Finding best matches on AniList (resolving AniList & MAL IDs).'
+        : 'Finding best matches on MangaUpdates.';
+  }
 
   fill.style.width = '0%';
   count.textContent = 'Starting...';
@@ -350,13 +543,14 @@ function startEnrichPolling(target, modal, fill, count, eta) {
       }
 
       const data = await res.json();
+      state.enrichment = data.enrichment || state.enrichment;
       const status = data.enrichment?.[target];
       if (!status) return;
 
       if (status.status === 'complete') {
         stopEnrichPolling();
         modal.classList.add('hidden');
-        await checkReviewNeeded();
+        await checkReviewNeeded(target);
       } else if (status.status === 'error') {
         stopEnrichPolling();
         modal.classList.add('hidden');
@@ -371,6 +565,100 @@ function startEnrichPolling(target, modal, fill, count, eta) {
       stopEnrichPolling();
       modal.classList.add('hidden');
       showNotification('Lost connection to server.', 'error');
+    }
+  }, 1000);
+}
+
+async function startAniListImport() {
+  if (state.isImporting || !state.sessionId) return;
+  const modal = document.getElementById('importModal');
+  const fill = document.getElementById('importFill');
+  const count = document.getElementById('importCount');
+  const addedEl = document.getElementById('importAdded');
+  const skippedEl = document.getElementById('importSkipped');
+  const failedEl = document.getElementById('importFailed');
+
+  state.isImporting = true;
+  syncActionButtons();
+  setImportBanner(null);
+
+  fill.style.width = '0%';
+  count.textContent = 'Connecting...';
+  addedEl.textContent = 'Added: 0';
+  skippedEl.textContent = 'Skipped: 0';
+  failedEl.textContent = 'Failed: 0';
+  modal.classList.remove('hidden');
+
+  try {
+    const startRes = await fetch('/api/import/anilist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: state.sessionId })
+    });
+    const startData = await readJsonSafe(startRes);
+    if (!startRes.ok) {
+      throw new Error(startData?.error || `Failed to start AniList import (HTTP ${startRes.status})`);
+    }
+    startImportPolling(modal, fill, count, addedEl, skippedEl, failedEl);
+  } catch (err) {
+    state.isImporting = false;
+    state.anilistConnected = false;
+    syncActionButtons();
+    modal.classList.add('hidden');
+    setImportBanner(err.message, true);
+    showNotification(err.message, 'error');
+  }
+}
+
+function startImportPolling(modal, fill, count, addedEl, skippedEl, failedEl) {
+  stopImportPolling();
+  state.importPollTimer = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/session/${state.sessionId}?summary=1`);
+      if (!res.ok) {
+        stopImportPolling();
+        state.isImporting = false;
+        syncActionButtons();
+        modal.classList.add('hidden');
+        setImportBanner('Session expired during import.', true);
+        return;
+      }
+
+      const data = await res.json();
+      const imp = data.import?.anilist;
+      state.anilistConnected = Boolean(data.anilistConnected);
+      if (!imp) return;
+
+      const percent = imp.total > 0 ? Math.round((imp.current / imp.total) * 100) : 100;
+      fill.style.width = `${percent}%`;
+      count.textContent = `Processing ${imp.current}/${imp.total}`;
+      addedEl.textContent = `Added: ${imp.added || 0}`;
+      skippedEl.textContent = `Skipped: ${imp.skipped || 0}`;
+      failedEl.textContent = `Failed: ${imp.failed || 0}`;
+
+      if (imp.status === 'complete') {
+        stopImportPolling();
+        state.isImporting = false;
+        syncActionButtons();
+        modal.classList.add('hidden');
+        const msg = `AniList import complete: Added ${imp.added}, Skipped ${imp.skipped} existing, Failed ${imp.failed}.`;
+        setImportBanner(msg, false);
+        showNotification(msg, 'success');
+      } else if (imp.status === 'error') {
+        stopImportPolling();
+        state.isImporting = false;
+        syncActionButtons();
+        modal.classList.add('hidden');
+        const msg = `${imp.error || 'AniList import stopped.'} (Added ${imp.added || 0}, Skipped ${imp.skipped || 0}, Failed ${imp.failed || 0})`;
+        setImportBanner(msg, true);
+        showNotification(imp.error || 'AniList import failed', 'error');
+      }
+    } catch {
+      stopImportPolling();
+      state.isImporting = false;
+      syncActionButtons();
+      modal.classList.add('hidden');
+      setImportBanner('Lost connection to server while importing.', true);
     }
   }, 1000);
 }
@@ -431,34 +719,35 @@ function showNotification(message, type = 'info') {
   }, 3000);
 }
 
-async function checkReviewNeeded() {
+async function checkReviewNeeded(target = 'mangaupdates') {
   try {
-    const res = await fetch(`/api/session/${state.sessionId}`);
-    if (!res.ok) {
-      finalizeEnrichment();
-      return;
-    }
-    const data = await res.json();
-    const subs = data.subscriptions || [];
-    state.subscriptions = subs;
+    const data = await refreshSessionData();
+    const subs = data?.subscriptions || state.subscriptions || [];
+    const prefix = target === 'anilist' ? 'al' : 'mu';
 
     const lowConfidence = subs
       .map((sub, index) => ({ sub, index }))
-      .filter((item) => item.sub.mu_id && item.sub.mu_match_type !== 'exact' && item.sub.mu_score < 0.9);
+      .filter((item) => {
+        const id = item.sub[`${prefix}_id`];
+        const matchType = item.sub[`${prefix}_match_type`];
+        const score = item.sub[`${prefix}_score`];
+        return id && matchType !== 'exact' && score < 0.9;
+      });
 
     if (lowConfidence.length > 0) {
-      showReviewModal(lowConfidence);
+      showReviewModal(lowConfidence, target);
     } else {
-      finalizeEnrichment();
+      finalizeEnrichment(target);
     }
   } catch {
-    finalizeEnrichment();
+    finalizeEnrichment(target);
   }
 }
 
-function showReviewModal(items) {
+function showReviewModal(items, target = 'mangaupdates') {
   const modal = document.getElementById('reviewModal');
   const list = document.getElementById('reviewList');
+  const prefix = target === 'anilist' ? 'al' : 'mu';
   list.textContent = '';
 
   items.forEach((item) => {
@@ -483,29 +772,33 @@ function showReviewModal(items) {
     const matchCell = document.createElement('div');
     matchCell.className = 'match-cell';
 
-    const safeMuUrl = safeHttpUrl(item.sub.mu_url);
-    const matchLink = document.createElement(safeMuUrl ? 'a' : 'span');
+    const matchedTitle = item.sub[`${prefix}_title`] || '';
+    const safeMatchUrl = safeHttpUrl(item.sub[`${prefix}_url`]);
+    const matchLink = document.createElement(safeMatchUrl ? 'a' : 'span');
     matchLink.className = 'match-title';
-    matchLink.title = item.sub.mu_title || '';
-    matchLink.textContent = item.sub.mu_title || '';
-    if (safeMuUrl) {
-      matchLink.href = safeMuUrl;
+    matchLink.title = matchedTitle;
+    matchLink.textContent = matchedTitle;
+    if (safeMatchUrl) {
+      matchLink.href = safeMatchUrl;
       matchLink.target = '_blank';
       matchLink.rel = 'noopener noreferrer';
     }
 
+    const year = item.sub[`${prefix}_year`] || '?';
+    const kind = (target === 'anilist' ? item.sub.al_format : item.sub.mu_type) || 'Manga';
     const matchMeta = document.createElement('span');
     matchMeta.className = 'match-meta';
-    matchMeta.textContent = `${item.sub.mu_year || '?'} • ${item.sub.mu_type || 'Manga'}`;
+    matchMeta.textContent = `${year} • ${kind}`;
 
     matchCell.append(matchLink, matchMeta);
 
+    const score = item.sub[`${prefix}_score`] || 0;
     const scoreCell = document.createElement('div');
     scoreCell.className = 'score-cell';
     const scoreBadge = document.createElement('span');
-    const scoreClass = item.sub.mu_score > 0.8 ? 'score-high' : item.sub.mu_score > 0.6 ? 'score-med' : 'score-low';
+    const scoreClass = score > 0.8 ? 'score-high' : score > 0.6 ? 'score-med' : 'score-low';
     scoreBadge.className = `match-score ${scoreClass}`;
-    scoreBadge.textContent = `${Math.round(item.sub.mu_score * 100)}%`;
+    scoreBadge.textContent = `${Math.round(score * 100)}%`;
     scoreCell.appendChild(scoreBadge);
 
     div.append(checkbox, titleCell, arrowCell, matchCell, scoreCell);
@@ -525,15 +818,17 @@ function showReviewModal(items) {
       confirmBtn.textContent = 'Updating...';
       confirmBtn.disabled = true;
 
-      const res = await fetch('/api/update', {
+      const response = await fetch('/api/update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: state.sessionId, rejectedIndices })
+        body: JSON.stringify({ sessionId: state.sessionId, rejectedIndices, target })
       });
-      if (!res.ok) throw new Error('Failed to update selections');
+      const errData = await readJsonSafe(response);
+      if (!response.ok) throw new Error(errData?.error || 'Failed to update selections');
 
+      await refreshSessionData();
       modal.classList.add('hidden');
-      finalizeEnrichment();
+      finalizeEnrichment(target);
     } catch {
       showNotification('Error updating selections', 'error');
     } finally {
@@ -543,8 +838,8 @@ function showReviewModal(items) {
   };
 }
 
-function finalizeEnrichment() {
-  document.getElementById('step1Group').classList.add('hidden');
-  document.getElementById('step2Group').classList.remove('hidden');
-  showNotification('Verification complete! You can now download exports.', 'success');
+function finalizeEnrichment(target = 'mangaupdates') {
+  syncActionButtons();
+  const label = target === 'anilist' ? 'AniList' : 'MangaUpdates';
+  showNotification(`${label} verification complete! Ready to import or download.`, 'success');
 }

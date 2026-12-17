@@ -31,3 +31,27 @@ test('frontend uses readJsonSafe instead of unguarded response.json() / startRes
   assert.equal(appJs.includes('await response.json()'), false);
   assert.equal(appJs.includes('await startRes.json()'), false);
 });
+
+test('frontend includes AniList dual verification, MAL XML button, OAuth redirect handling, and import modal safely', () => {
+  for (const id of [
+    'id="anilistImportBtn"',
+    'id="downloadMalXmlBtn"',
+    'id="downloadMuTxtBtn"',
+    'id="importModal"',
+    'id="importBanner"',
+    'data-target="mangaupdates"',
+    'data-target="anilist"'
+  ]) {
+    assert.ok(indexHtml.includes(id), `Missing ${id} in public/index.html`);
+  }
+  for (const sym of [
+    '/api/config',
+    '/api/auth/anilist/login',
+    '/api/import/anilist',
+    'history.replaceState',
+    'readJsonSafe('
+  ]) {
+    assert.ok(appJs.includes(sym), `Missing ${sym} in public/app.js`);
+  }
+  assert.equal(/\binnerHTML\b/.test(appJs), false);
+});

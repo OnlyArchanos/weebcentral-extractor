@@ -113,28 +113,43 @@
 
                 <!-- Export Options -->
                 <div class="export-section">
-                    <h2 class="section-title">Download Exports</h2>
+                    <h2 class="section-title">Verify &amp; Export</h2>
 
                     <!-- Step 1: Verification -->
                     <div class="export-group" id="step1Group">
                         <h3 class="export-title">Step 1: Smart Verification</h3>
-                        <button class="btn-export primary" data-file="enrichment">
-                            <span>Verify with MangaUpdates</span>
-                            <span class="label-secondary">Recommended for Comix</span>
-                        </button>
+                        <div class="verify-grid">
+                            <button class="btn-export primary" type="button" data-target="anilist">
+                                <span>Verify with AniList</span>
+                                <span class="label-secondary">Needed for AniList, MAL XML &amp; Mangafire</span>
+                            </button>
+                            <button class="btn-export" type="button" data-target="mangaupdates">
+                                <span>Verify with MangaUpdates</span>
+                                <span class="label-secondary">Needed for Comix (.txt links)</span>
+                            </button>
+                        </div>
                     </div>
 
-                    <!-- Step 2: Exports -->
+                    <!-- Step 2: Exports & Direct Import -->
                     <div class="export-group hidden" id="step2Group">
-                        <h3 class="export-title">Step 2: Download</h3>
-                        <button class="btn-export" data-file="muTxt">
+                        <h3 class="export-title">Step 2: Import or Download</h3>
+                        <button class="btn-export primary" type="button" id="anilistImportBtn">
+                            <span>Import Directly to AniList</span>
+                            <span class="label-secondary">1-Click OAuth • Skip existing entries</span>
+                        </button>
+                        <button class="btn-export" type="button" id="downloadMalXmlBtn" data-file="malXml">
+                            <span>MAL XML</span>
+                            <span class="label-secondary">For MyAnimeList &amp; Mangafire (.xml)</span>
+                        </button>
+                        <button class="btn-export" type="button" id="downloadMuTxtBtn" data-file="muTxt">
                             <span>MangaUpdates Links</span>
-                            <span class="label-secondary">.txt file</span>
+                            <span class="label-secondary">For Comix (.txt file)</span>
                         </button>
-                        <button class="btn-export" data-file="plainTxt">
+                        <button class="btn-export" type="button" data-file="plainTxt">
                             <span>Simple List</span>
-                            <span class="label-secondary">Titles Only</span>
+                            <span class="label-secondary">Titles Only (.txt)</span>
                         </button>
+                        <div class="import-banner hidden" id="importBanner" role="status"></div>
                     </div>
                 </div>
 
@@ -149,93 +164,55 @@
                     </h3>
 
                     <div class="guides-grid">
+                        <!-- AniList Guide -->
+                        <div class="guide-card">
+                            <div class="guide-header anilist">
+                                <div>
+                                    <h4>AniList</h4>
+                                    <span class="guide-tag">1-Click Direct Import</span>
+                                </div>
+                            </div>
+                            <ol class="guide-steps">
+                                <li>Click <strong>Verify with AniList</strong> in Step 1 above.</li>
+                                <li>Click <strong>Import Directly to AniList</strong> in Step 2.</li>
+                                <li>Authorize your <a href="https://anilist.co" target="_blank"
+                                        rel="noopener noreferrer" class="guide-link">AniList</a> account when prompted.</li>
+                                <li>Missing manga are added as <strong>Reading</strong>; existing titles are skipped.</li>
+                            </ol>
+                        </div>
+
+                        <!-- MAL & Mangafire Guide -->
+                        <div class="guide-card">
+                            <div class="guide-header mal">
+                                <div>
+                                    <h4>MyAnimeList &amp; Mangafire</h4>
+                                    <span class="guide-tag">Direct MAL XML</span>
+                                </div>
+                            </div>
+                            <ol class="guide-steps">
+                                <li>Click <strong>Verify with AniList</strong> in Step 1 above.</li>
+                                <li>Download the <strong>MAL XML</strong> file from Step 2.</li>
+                                <li>For MyAnimeList: go to <a href="https://myanimelist.net/import.php" target="_blank"
+                                        rel="noopener noreferrer" class="guide-link">MAL Import</a> and upload the XML.</li>
+                                <li>For Mangafire: go to <a href="https://mangafire.to/user/list/import" target="_blank"
+                                        rel="noopener noreferrer" class="guide-link">Mangafire Import</a> and select <strong>MyAnimeList</strong>.</li>
+                            </ol>
+                        </div>
+
                         <!-- Comix Guide -->
                         <div class="guide-card">
                             <div class="guide-header comix">
                                 <div>
                                     <h4>Comix</h4>
-                                    <span class="guide-tag">Base Import</span>
+                                    <span class="guide-tag">MangaUpdates .txt</span>
                                 </div>
                             </div>
                             <ol class="guide-steps">
-                                <li>Download the <strong>MangaUpdates Links</strong> file (.txt) above.</li>
+                                <li>Click <strong>Verify with MangaUpdates</strong> in Step 1 above.</li>
+                                <li>Download the <strong>MangaUpdates Links</strong> file (.txt).</li>
                                 <li>Go to <a href="https://comix.to/user/bookmarks?tab=import" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">
-                                        Comix Import
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
-                                            stroke="currentColor" stroke-width="2">
-                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                            <polyline points="15 3 21 3 21 9"></polyline>
-                                            <line x1="10" y1="14" x2="21" y2="3"></line>
-                                        </svg>
-                                    </a>.</li>
-                                <li>Select the <strong>File</strong> checkbox.</li>
-                                <li>Upload the <code>.txt</code> file.</li>
-                                <li>Check <strong>Merge</strong> and click Import.</li>
-                            </ol>
-                        </div>
-
-                        <!-- MAL Guide -->
-                        <div class="guide-card">
-                            <div class="guide-header mal">
-                                <div>
-                                    <h4>MyAnimeList</h4>
-                                    <span class="guide-tag">Via Comix</span>
-                                </div>
-                            </div>
-                            <ol class="guide-steps">
-                                <li><strong>Pre-requisite:</strong> Import to Comix first (see left).</li>
-                                <li>Go to <a href="https://comix.to/user/bookmarks?tab=export" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">
-                                        Comix Export
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
-                                            stroke="currentColor" stroke-width="2">
-                                            <path
-                                                d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6">
-                                            </path>
-                                            <polyline points="15 3 21 3 21 9"></polyline>
-                                            <line x1="10" y1="14" x2="21" y2="3"></line>
-                                        </svg>
-                                    </a>.</li>
-                                <li>Select <strong>MAL XML</strong> and download.</li>
-                                <li>Go to <a href="https://myanimelist.net/import.php" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">
-                                        MAL Import
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
-                                            stroke="currentColor" stroke-width="2">
-                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                            <polyline points="15 3 21 3 21 9"></polyline>
-                                            <line x1="10" y1="14" x2="21" y2="3"></line>
-                                        </svg>
-                                    </a>.</li>
-                                <li>Select <strong>MyAnimeList Import</strong>.</li>
-                                <li>Upload the XML file.</li>
-                            </ol>
-                        </div>
-
-                        <!-- Mangafire Guide -->
-                        <div class="guide-card">
-                            <div class="guide-header mangafire">
-                                <div>
-                                    <h4>Mangafire</h4>
-                                    <span class="guide-tag">Via MAL XML</span>
-                                </div>
-                            </div>
-                            <ol class="guide-steps">
-                                <li><strong>Pre-requisite:</strong> Get MAL XML (see middle).</li>
-                                <li>Go to <a href="https://mangafire.to/user/list/import" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">
-                                        Mangafire Import
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
-                                            stroke="currentColor" stroke-width="2">
-                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                                            <polyline points="15 3 21 3 21 9"></polyline>
-                                            <line x1="10" y1="14" x2="21" y2="3"></line>
-                                        </svg>
-                                    </a>.</li>
-                                <li>Select <strong>MyAnimeList</strong>.</li>
-                                <li>Upload the XML file.</li>
-                                <li>Click Import.</li>
+                                        rel="noopener noreferrer" class="guide-link">Comix Import</a>.</li>
+                                <li>Select <strong>File</strong>, upload the <code>.txt</code>, check <strong>Merge</strong>, and Import.</li>
                             </ol>
                         </div>
                     </div>
@@ -254,8 +231,8 @@
         <!-- Enrichment Modal -->
         <div id="enrichModal" class="modal-overlay hidden">
             <div class="modal-content">
-                <h3 class="modal-title">Smart Matching...</h3>
-                <p class="modal-description">Finding best matches on MangaUpdates.</p>
+                <h3 class="modal-title" id="enrichModalTitle">Smart Matching...</h3>
+                <p class="modal-description" id="enrichModalDesc">Finding best matches.</p>
 
                 <div class="progress-bar">
                     <div class="progress-fill" id="enrichmentFill"></div>
@@ -264,6 +241,27 @@
                 <div class="modal-stats">
                     <span id="enrichmentCount">Processing 0/0</span>
                     <span id="enrichmentEta">Calculating time...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- AniList Import Modal -->
+        <div id="importModal" class="modal-overlay hidden">
+            <div class="modal-content">
+                <h3 class="modal-title">Importing to AniList...</h3>
+                <p class="modal-description">Adding missing titles as Reading while skipping existing ones.</p>
+
+                <div class="progress-bar">
+                    <div class="progress-fill" id="importFill"></div>
+                </div>
+
+                <div class="modal-stats">
+                    <span id="importCount">Starting 0/0</span>
+                </div>
+                <div class="import-stats">
+                    <span id="importAdded">Added: 0</span>
+                    <span id="importSkipped">Skipped: 0</span>
+                    <span id="importFailed">Failed: 0</span>
                 </div>
             </div>
         </div>
