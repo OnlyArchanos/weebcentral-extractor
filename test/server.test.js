@@ -433,3 +433,109 @@ test('GET /health returns 503 JSON when pingStore rejects', async () => {
     await cleanup();
   }
 });
+
+test('server dual-target enrich, cross-lock, malXml download, and full AniList OAuth + import lifecycle', async () => {
+  let activeState = null;
+  const mockOAuth = {
+    isConfigured: () => true,
+    generateState: () => {
+      activeState = 'f'.repeat(48);
+      return activeState;
+    },
+    buildAuthorizeUrl: (s) => `https://anilist.co/api/v2/oauth/authorize?state=${s}`,
+    exchangeCodeForToken: async (code) => {
+      assert.equal(code, 'code_ok');
+      return { accessToken: 'tok_ephemeral', expiresIn: 3600 };
+    }
+  };
+
+  const { baseUrl, cleanup } = await startTestServer({
+    anilistEnrichFn: async (subs) =>
+      subs.map((s) => ({
+        ...s,
+        al_id: 30002,
+        al_id_mal: 2,
+        al_title: 'One Piece',
+        al_url: 'https://anilist.co/manga/30002',
+        al_year: 1997,
+        al_format: 'MANGA',
+        al_image: 'https://img/al.jpg',
+        al_score: 0.85,
+        al_match_type: 'fuzzy'
+      })),
+    anilistOAuth: mockOAuth,
+    anilistImportFn: async (subs, token) => {
+      assert.equal(token, 'tok_ephemeral');
+      return { total: subs.length, added: subs.length, skipped: 0, failed: 0 };
+    }
+  });
+
+  try {
+    const cfg = await (await fetch(`${baseUrl}/api/config`)).json();
+    assert.deepEqual(cfg, { anilistOAuthEnabled: true });
+
+    const ex = await (await fetch(`${baseUrl}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileUrl: 'https://weebcentral.com/users/U1/profiles' })
+    })).json();
+    const { sessionId } = ex;
+
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.status === 'ready') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const preLogin = await fetch(`${baseUrl}/api/auth/anilist/login?sessionId=${sessionId}`, { redirect: 'manual' });
+    assert.equal(preLogin.status, 409);
+
+    const enr = await fetch(`${baseUrl}/api/enrich`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, target: 'anilist' })
+    });
+    assert.equal(enr.status, 202);
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.enrichment.anilist.status === 'complete') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const xmlRes = await fetch(`${baseUrl}/api/download/${sessionId}/malXml`);
+    assert.equal(xmlRes.status, 200);
+    assert.match(xmlRes.headers.get('content-type'), /application\/xml/);
+    assert.match(xmlRes.headers.get('content-disposition'), /_mal\.xml"/);
+    assert.ok((await xmlRes.text()).includes('<manga_mangadb_id>2</manga_mangadb_id>'));
+
+    const loginRes = await fetch(`${baseUrl}/api/auth/anilist/login?sessionId=${sessionId}`, { redirect: 'manual' });
+    assert.equal(loginRes.status, 302);
+    assert.match(loginRes.headers.get('location'), new RegExp(activeState));
+
+    const cbRes = await fetch(`${baseUrl}/api/auth/anilist/callback?code=code_ok&state=${activeState}`, { redirect: 'manual' });
+    assert.equal(cbRes.status, 302);
+    assert.equal(cbRes.headers.get('location'), `/?sessionId=${sessionId}&anilist=connected`);
+
+    const sesBeforeImport = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+    assert.equal(sesBeforeImport.anilistConnected, true);
+    assert.equal(sesBeforeImport.oauth, undefined);
+
+    const imp = await fetch(`${baseUrl}/api/import/anilist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId })
+    });
+    assert.equal(imp.status, 202);
+    for (let i = 0; i < 30; i++) {
+      const s = await (await fetch(`${baseUrl}/api/session/${sessionId}?summary=1`)).json();
+      if (s.import.anilist.status === 'complete') {
+        assert.equal(s.anilistConnected, false);
+        assert.equal(s.import.anilist.added, 1);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  } finally {
+    await cleanup();
+  }
+});
