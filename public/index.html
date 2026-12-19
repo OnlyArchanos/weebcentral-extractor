@@ -1,123 +1,88 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>WeebCentral Extractor</title>
+    <title>TsunSync — WeebCentral List Extractor</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300&family=DM+Mono:wght@300;400&display=swap" rel="stylesheet">
+    <script>
+        try {
+            const t = localStorage.getItem('tsun_sync_theme');
+            if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        } catch {}
+    </script>
     <link rel="stylesheet" href="styles.css">
-    <style>
-        /* Modal Styles */
-        .modal-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.7);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            z-index: 1000;
-            backdrop-filter: blur(5px);
-        }
-
-        .modal-content {
-            background: #1a1a1a;
-            padding: 2rem;
-            border-radius: 12px;
-            width: 90%;
-            max-width: 400px;
-            text-align: center;
-            border: 1px solid #333;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-        }
-
-        .modal-title {
-            margin-bottom: 0.5rem;
-            font-size: 1.25rem;
-            color: #fff;
-        }
-
-        .modal-description {
-            color: #888;
-            margin-bottom: 1.5rem;
-            font-size: 0.9rem;
-        }
-
-        .modal-stats {
-            display: flex;
-            justify-content: space-between;
-            margin-top: 1rem;
-            font-size: 0.85rem;
-            color: #666;
-        }
-
-        .hidden {
-            display: none !important;
-        }
-    </style>
 </head>
 
 <body>
-    <div class="app-container">
-        <!-- Header -->
-        <header class="header">
-            <h1 class="logo">WeebCentral Extractor</h1>
-            <p class="subtitle">Extract and export your manga subscriptions</p>
-        </header>
+    <header id="siteHeader">
+        <a class="logo" href="/">Tsun<span>Sync</span><span class="logo-blush">...it's not like I'm moving your list for you</span></a>
+        <div class="header-right">
+            <a class="header-link" href="#guidesSection">Guides</a>
+            <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" aria-pressed="false">Too bright</button>
+        </div>
+    </header>
 
-        <!-- Main Content -->
-        <main class="main-content">
-            <!-- Input Section -->
-            <section class="input-section">
-                <form id="extractForm" class="extract-form">
-                    <div class="form-group">
-                        <label for="profileUrl">Profile URL</label>
-                        <div class="input-wrapper">
-                            <input type="url" id="profileUrl" class="url-input"
-                                placeholder="https://weebcentral.com/users/..." required>
-                            <button type="submit" class="btn-primary" id="extractBtn">
-                                Extract
-                            </button>
-                        </div>
-                        <span class="hint">Paste your WeebCentral profile URL</span>
-                        <span class="hint" style="color: #e8a735; margin-top: 0.25rem;">Make sure your profile is set to
-                            Public, not Private.</span>
-                    </div>
-                </form>
+    <main class="main-content">
+        <section class="hero">
+            <h1 class="hero-title">It's not like I'm<br><em>moving your list.</em></h1>
+            <p class="hero-sub">Paste your public WeebCentral profile. I'll handle the tedious matching.</p>
+            <p class="hero-disclaimer">...b-baka. Set it to Public first.</p>
 
-                <!-- Progress -->
-                <div class="progress-container hidden" id="progressContainer">
-                    <div class="progress-bar">
-                        <div class="progress-fill" id="progressFill"></div>
+            <form id="extractForm" class="extract-form" novalidate>
+                <label class="sr-only" for="profileUrl">WeebCentral Profile URL</label>
+                <div class="input-wrapper">
+                    <div class="url-field">
+                        <input type="url" id="profileUrl" class="url-input" placeholder="https://weebcentral.com/users/YOUR_ID/profiles" autocomplete="off" spellcheck="false" aria-describedby="urlValidationHint">
+                        <button type="button" id="clearUrlBtn" class="input-clear-btn hidden" aria-label="Clear URL">×</button>
                     </div>
-                    <p class="progress-text" id="progressText">Loading...</p>
+                    <button type="submit" class="btn-primary" id="extractBtn">Extract</button>
                 </div>
-                <div class="error-banner hidden" id="errorBanner" role="alert"></div>
-            </section>
+                <p id="urlValidationHint" class="input-hint" role="alert" aria-live="polite">Format: https://weebcentral.com/users/{id}/profiles</p>
+            </form>
 
-            <!-- Results Section -->
-            <section class="results-section hidden" id="resultsSection">
-                <!-- Stats -->
-                <div class="stats">
-                    <div class="stat-item">
-                        <span class="stat-label">Total Found</span>
-                        <span class="stat-value" id="totalCount">0</span>
-                    </div>
-                    <!-- Export Formats Removed -->
+            <div class="progress-container hidden" id="progressContainer" aria-live="polite">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <p class="progress-text" id="progressText">Loading...</p>
+            </div>
+
+            <div class="error-banner hidden" id="errorBanner" role="alert">
+                <span id="errorBannerText" class="error-banner-text"></span>
+                <button type="button" id="errorBannerClose" class="banner-close" aria-label="Dismiss error">×</button>
+            </div>
+        </section>
+
+        <section class="results-section hidden" id="resultsSection">
+            <div class="results-topbar">
+                <div class="results-identity">
+                    <h2 class="results-heading">Extracted Library</h2>
+                    <span id="profileIdBadge" class="profile-badge" title=""></span>
+                </div>
+                <button type="button" id="startOverBtn" class="btn-ghost">New Profile</button>
+            </div>
+
+            <div class="stats" id="statsStrip" role="group" aria-label="Library statistics">
+                <button type="button" class="stat-item active" data-stat="all">
+                    <span class="stat-label">Total Found</span>
+                    <span class="stat-value" id="totalCount">0</span>
+                </button>
+            </div>
+
+            <div class="pipeline-wrap">
+                <div class="pipeline-steps" aria-label="Workflow steps">
+                    <span class="pipeline-step active" id="pipeStepVerify">01 Verify</span>
+                    <span class="pipeline-connector" aria-hidden="true"></span>
+                    <span class="pipeline-step locked" id="pipeStepExport">02 Import / Export</span>
                 </div>
 
-                <!-- Export Options -->
-                <div class="export-section">
-                    <h2 class="section-title">Verify &amp; Export</h2>
-
-                    <!-- Step 1: Verification -->
+                <div class="pipeline-grid single-col" id="pipelineGrid">
                     <div class="export-group" id="step1Group">
-                        <h3 class="export-title">Step 1: Smart Verification</h3>
+                        <h3 class="export-title"><span class="step-num">01</span> Step 1: Smart Verification</h3>
                         <div class="verify-grid">
                             <button class="btn-export primary" type="button" data-target="anilist">
                                 <span>Verify with AniList</span>
@@ -130,173 +95,201 @@
                         </div>
                     </div>
 
-                    <!-- Step 2: Exports & Direct Import -->
                     <div class="export-group hidden" id="step2Group">
-                        <h3 class="export-title">Step 2: Import or Download</h3>
-                        <button class="btn-export primary" type="button" id="anilistImportBtn">
-                            <span>Import Directly to AniList</span>
-                            <span class="label-secondary">1-Click OAuth • Skip existing entries</span>
-                        </button>
-                        <button class="btn-export" type="button" id="downloadMalXmlBtn" data-file="malXml">
-                            <span>MAL XML</span>
-                            <span class="label-secondary">For MyAnimeList &amp; Mangafire (.xml)</span>
-                        </button>
-                        <button class="btn-export" type="button" id="downloadMuTxtBtn" data-file="muTxt">
-                            <span>MangaUpdates Links</span>
-                            <span class="label-secondary">For Comix (.txt file)</span>
-                        </button>
-                        <button class="btn-export" type="button" data-file="plainTxt">
-                            <span>Simple List</span>
-                            <span class="label-secondary">Titles Only (.txt)</span>
-                        </button>
-                        <div class="import-banner hidden" id="importBanner" role="status"></div>
+                        <h3 class="export-title"><span class="step-num">02</span> Step 2: Import or Download</h3>
+                        <div class="export-actions">
+                            <button class="btn-export primary" type="button" id="anilistImportBtn">
+                                <span>Import Directly to AniList</span>
+                                <span class="label-secondary">1-Click OAuth • Skip existing entries</span>
+                            </button>
+                            <button class="btn-export" type="button" id="downloadMalXmlBtn" data-file="malXml">
+                                <span>MAL XML</span>
+                                <span class="label-secondary">For MyAnimeList &amp; Mangafire (.xml)</span>
+                            </button>
+                            <button class="btn-export" type="button" id="downloadMuTxtBtn" data-file="muTxt">
+                                <span>MangaUpdates Links</span>
+                                <span class="label-secondary">For Comix (.txt file)</span>
+                            </button>
+                            <button class="btn-export" type="button" data-file="plainTxt">
+                                <span>Simple List</span>
+                                <span class="label-secondary">Titles Only (.txt)</span>
+                            </button>
+                        </div>
+                        <div class="import-banner hidden" id="importBanner" role="status" aria-live="polite"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="library-section" id="librarySection">
+                <div class="section-divider">
+                    <span class="divider-label">Library</span>
+                    <div class="divider-line"></div>
+                    <span class="divider-meta" id="libraryMetaCount">Showing 0 of 0</span>
+                </div>
+
+                <div class="library-toolbar" id="libraryControls">
+                    <input type="search" id="librarySearch" class="library-search" placeholder="Filter titles..." aria-label="Filter subscriptions by title">
+                    <div class="filter-chips" id="filterChips" role="group" aria-label="Filter by match status"></div>
+                    <div class="toolbar-right">
+                        <div class="target-toggle hidden" id="viewTargetToggle" role="group" aria-label="Badge and filter target">
+                            <button type="button" class="target-btn" data-view-target="anilist">AniList</button>
+                            <button type="button" class="target-btn" data-view-target="mangaupdates">MangaUpdates</button>
+                        </div>
+                        <select id="librarySort" class="sort-select" aria-label="Sort subscriptions">
+                            <option value="original">Original Order</option>
+                            <option value="az">Title A → Z</option>
+                            <option value="za">Title Z → A</option>
+                            <option value="score-asc">Lowest Score First</option>
+                        </select>
                     </div>
                 </div>
 
-                <!-- Export Guides -->
-                <section class="guides-section">
-                    <h3 class="section-title" style="display: flex; align-items: center; gap: 0.5rem;">
-                        <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                        </svg>
-                        Import Guides
-                    </h3>
+                <div class="subscriptions-grid" id="subscriptionsList"></div>
+                <div class="empty-state hidden" id="libraryEmpty"></div>
 
-                    <div class="guides-grid">
-                        <!-- AniList Guide -->
-                        <div class="guide-card">
-                            <div class="guide-header anilist">
-                                <div>
-                                    <h4>AniList</h4>
-                                    <span class="guide-tag">1-Click Direct Import</span>
-                                </div>
-                            </div>
-                            <ol class="guide-steps">
-                                <li>Click <strong>Verify with AniList</strong> in Step 1 above.</li>
-                                <li>Click <strong>Import Directly to AniList</strong> in Step 2.</li>
-                                <li>Authorize your <a href="https://anilist.co" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">AniList</a> account when prompted.</li>
-                                <li>Missing manga are added as <strong>Reading</strong>; existing titles are skipped.</li>
-                            </ol>
-                        </div>
+                <div class="load-more-wrap hidden" id="loadMoreBar">
+                    <button type="button" class="btn-outline" id="loadMoreBtn">Show 60 more</button>
+                    <button type="button" class="btn-ghost" id="showAllBtn">Show all</button>
+                </div>
+            </div>
+        </section>
 
-                        <!-- MAL & Mangafire Guide -->
-                        <div class="guide-card">
-                            <div class="guide-header mal">
-                                <div>
-                                    <h4>MyAnimeList &amp; Mangafire</h4>
-                                    <span class="guide-tag">Direct MAL XML</span>
-                                </div>
-                            </div>
-                            <ol class="guide-steps">
-                                <li>Click <strong>Verify with AniList</strong> in Step 1 above.</li>
-                                <li>Download the <strong>MAL XML</strong> file from Step 2.</li>
-                                <li>For MyAnimeList: go to <a href="https://myanimelist.net/import.php" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">MAL Import</a> and upload the XML.</li>
-                                <li>For Mangafire: go to <a href="https://mangafire.to/user/list/import" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">Mangafire Import</a> and select <strong>MyAnimeList</strong>.</li>
-                            </ol>
-                        </div>
+        <section class="guides-section" id="guidesSection">
+            <div class="section-divider">
+                <span class="divider-label">Import Guides</span>
+                <div class="divider-line"></div>
+                <span class="divider-sub">don't thank me</span>
+            </div>
 
-                        <!-- Comix Guide -->
-                        <div class="guide-card">
-                            <div class="guide-header comix">
-                                <div>
-                                    <h4>Comix</h4>
-                                    <span class="guide-tag">MangaUpdates .txt</span>
-                                </div>
-                            </div>
-                            <ol class="guide-steps">
-                                <li>Click <strong>Verify with MangaUpdates</strong> in Step 1 above.</li>
-                                <li>Download the <strong>MangaUpdates Links</strong> file (.txt).</li>
-                                <li>Go to <a href="https://comix.to/user/bookmarks?tab=import" target="_blank"
-                                        rel="noopener noreferrer" class="guide-link">Comix Import</a>.</li>
-                                <li>Select <strong>File</strong>, upload the <code>.txt</code>, check <strong>Merge</strong>, and Import.</li>
-                            </ol>
+            <div class="guides-grid">
+                <div class="guide-card">
+                    <div class="guide-header anilist">
+                        <span class="guide-num">01</span>
+                        <div>
+                            <h4>AniList</h4>
+                            <span class="guide-tag">1-Click Direct Import</span>
                         </div>
                     </div>
-                </section>
+                    <ol class="guide-steps">
+                        <li>Click <strong>Verify with AniList</strong> in Step 1.</li>
+                        <li>Click <strong>Import Directly to AniList</strong> in Step 2.</li>
+                        <li>Authorize your <a href="https://anilist.co" target="_blank" rel="noopener noreferrer" class="guide-link">AniList</a> account when prompted.</li>
+                        <li>Missing manga are added as <strong>Reading</strong>; existing entries are skipped.</li>
+                    </ol>
+                </div>
 
-                <!-- Subscriptions Grid -->
-                <div class="subscriptions-section">
-                    <h2 class="section-title">Your Subscriptions</h2>
-                    <div class="subscriptions-grid" id="subscriptionsList">
-                        <!-- Populated by JavaScript -->
+                <div class="guide-card">
+                    <div class="guide-header mal">
+                        <span class="guide-num">02</span>
+                        <div>
+                            <h4>MyAnimeList &amp; Mangafire</h4>
+                            <span class="guide-tag">Direct MAL XML</span>
+                        </div>
                     </div>
-                </div>
-            </section>
-        </main>
-
-        <!-- Enrichment Modal -->
-        <div id="enrichModal" class="modal-overlay hidden">
-            <div class="modal-content">
-                <h3 class="modal-title" id="enrichModalTitle">Smart Matching...</h3>
-                <p class="modal-description" id="enrichModalDesc">Finding best matches.</p>
-
-                <div class="progress-bar">
-                    <div class="progress-fill" id="enrichmentFill"></div>
+                    <ol class="guide-steps">
+                        <li>Click <strong>Verify with AniList</strong> in Step 1.</li>
+                        <li>Download the <strong>MAL XML</strong> file from Step 2.</li>
+                        <li>For MyAnimeList: open <a href="https://myanimelist.net/import.php" target="_blank" rel="noopener noreferrer" class="guide-link">MAL Import</a> and upload the XML.</li>
+                        <li>For Mangafire: open <a href="https://mangafire.to/user/list/import" target="_blank" rel="noopener noreferrer" class="guide-link">Mangafire Import</a>, choose <strong>MyAnimeList</strong>, and upload the XML.</li>
+                    </ol>
                 </div>
 
-                <div class="modal-stats">
-                    <span id="enrichmentCount">Processing 0/0</span>
-                    <span id="enrichmentEta">Calculating time...</span>
-                </div>
-            </div>
-        </div>
-
-        <!-- AniList Import Modal -->
-        <div id="importModal" class="modal-overlay hidden">
-            <div class="modal-content">
-                <h3 class="modal-title">Importing to AniList...</h3>
-                <p class="modal-description">Adding missing titles as Reading while skipping existing ones.</p>
-
-                <div class="progress-bar">
-                    <div class="progress-fill" id="importFill"></div>
-                </div>
-
-                <div class="modal-stats">
-                    <span id="importCount">Starting 0/0</span>
-                </div>
-                <div class="import-stats">
-                    <span id="importAdded">Added: 0</span>
-                    <span id="importSkipped">Skipped: 0</span>
-                    <span id="importFailed">Failed: 0</span>
+                <div class="guide-card">
+                    <div class="guide-header comix">
+                        <span class="guide-num">03</span>
+                        <div>
+                            <h4>Comix</h4>
+                            <span class="guide-tag">MangaUpdates .txt</span>
+                        </div>
+                    </div>
+                    <ol class="guide-steps">
+                        <li>Click <strong>Verify with MangaUpdates</strong> in Step 1.</li>
+                        <li>Download <strong>MangaUpdates Links</strong> (<code>.txt</code>).</li>
+                        <li>Open <a href="https://comix.to/user/bookmarks?tab=import" target="_blank" rel="noopener noreferrer" class="guide-link">Comix Import</a>.</li>
+                        <li>Select <strong>File</strong>, upload the <code>.txt</code>, check <strong>Merge</strong>, and import.</li>
+                    </ol>
                 </div>
             </div>
-        </div>
+        </section>
+    </main>
 
-        <!-- Review Modal -->
-        <div id="reviewModal" class="modal-overlay hidden">
-            <div class="modal-content review-modal-content">
-                <h3 class="modal-title">Review Matches</h3>
-                <p class="modal-description">Some titles had low confidence matches. Please select which ones to keep.
-                </p>
+    <footer class="footer">
+        <p class="footer-copy">TsunSync &copy; 2026</p>
+        <p class="footer-note">...not affiliated with WeebCentral, AniList, MAL, or MangaUpdates. I just organize things.</p>
+    </footer>
 
-                <div class="review-header">
-                    <div>Keep</div>
-                    <div>Original Title</div>
-                    <div></div>
-                    <div>Matched Result</div>
-                    <div style="text-align:right">Score</div>
-                </div>
-                <div class="review-list" id="reviewList">
-                    <!-- Populated by JS -->
-                </div>
-
-                <div class="modal-actions">
-                    <button class="btn-primary" id="confirmReviewBtn">Confirm & Continue</button>
-                    <p class="hint-text">Unchecked items will be exported as plain text (failed).</p>
-                </div>
+    <div id="enrichModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="enrichModalTitle">
+        <div class="modal-content">
+            <h3 class="modal-title" id="enrichModalTitle" tabindex="-1">Verifying Matches...</h3>
+            <p class="modal-description" id="enrichModalDesc">Finding best matches.</p>
+            <div class="progress-bar">
+                <div class="progress-fill" id="enrichmentFill"></div>
             </div>
+            <div class="modal-stats" aria-live="polite">
+                <span id="enrichmentCount">Starting...</span>
+                <span id="enrichmentEta">Estimating...</span>
+            </div>
+            <p class="modal-caption hidden" id="enrichModalCaption">Cached titles finish instantly; new AniList titles run ~28/min.</p>
         </div>
-        <!-- Footer -->
-        <footer class="footer">
-            <p>WeebCentral Extractor &copy; 2026</p>
-        </footer>
     </div>
 
-    <script src="app.js"></script>
+    <div id="importModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+        <div class="modal-content">
+            <h3 class="modal-title" id="importModalTitle" tabindex="-1">Importing to AniList...</h3>
+            <p class="modal-description">Adding missing titles as Reading while skipping existing ones.</p>
+            <div class="progress-bar">
+                <div class="progress-fill" id="importFill"></div>
+            </div>
+            <div class="modal-stats" aria-live="polite">
+                <span id="importCount">Starting 0/0</span>
+                <span id="importEta">Estimating...</span>
+            </div>
+            <div class="import-stats">
+                <span id="importAdded">Added: 0</span>
+                <span id="importSkipped">Skipped: 0</span>
+                <span id="importFailed">Failed: 0</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="reviewModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle">
+        <div class="modal-content review-modal-content">
+            <div class="review-top">
+                <div class="review-top-row">
+                    <h3 class="modal-title" id="reviewModalTitle" tabindex="-1">Review Matches</h3>
+                    <button type="button" id="reviewModalClose" class="modal-close" aria-label="Close review and keep current matches">×</button>
+                </div>
+                <p class="modal-description">Some titles had low-confidence or ambiguous matches. Uncheck any wrong match to skip it.</p>
+                <div class="review-toolbar">
+                    <input type="search" id="reviewSearch" class="review-search" placeholder="Filter review list..." aria-label="Filter matches to review">
+                    <div class="review-bulk">
+                        <button type="button" id="reviewSelectAllBtn" class="btn-ghost-sm" title="Applies to all review items">Select All</button>
+                        <button type="button" id="reviewDeselectAllBtn" class="btn-ghost-sm" title="Applies to all review items">Deselect All</button>
+                        <button type="button" id="reviewUncheckLowBtn" class="btn-ghost-sm" title="Applies to all review items">Uncheck &lt; 70%</button>
+                    </div>
+                    <span id="reviewCounter" class="review-counter" aria-live="polite">Keeping 0 of 0</span>
+                </div>
+            </div>
+
+            <div class="review-header">
+                <div>Keep</div>
+                <div>Original Title</div>
+                <div></div>
+                <div>Matched Result</div>
+                <div class="review-score-col">Score</div>
+            </div>
+            <div class="review-list" id="reviewList"></div>
+
+            <div class="modal-actions">
+                <p class="hint-text">Unchecked items will be excluded from matched exports.</p>
+                <button type="button" class="btn-primary" id="confirmReviewBtn">Confirm &amp; Continue</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+    <script type="module" src="app.js"></script>
 </body>
 
 </html>
