@@ -213,3 +213,40 @@ export function filterAndSortSubscriptions(subscriptions = [], opts = {}) {
 
   return rows;
 }
+
+const ETA_WINDOW_SIZE = 6;
+
+/** Append a strictly advancing progress sample, retaining the last 6 samples. */
+export function updateEtaSamples(samples, nowMs, current) {
+  const list = Array.isArray(samples) ? samples : [];
+  if (!Number.isFinite(nowMs) || !Number.isFinite(current) || nowMs < 0 || current < 0) {
+    return list.slice(-ETA_WINDOW_SIZE);
+  }
+  if (list.length > 0 && current <= list[list.length - 1].c) {
+    return list.slice(-ETA_WINDOW_SIZE);
+  }
+  return [...list, { t: nowMs, c: current }].slice(-ETA_WINDOW_SIZE);
+}
+
+/** Compute smoothed remaining seconds from rolling progress samples, or null if insufficient. */
+export function computeSmoothedEta(samples, current, total) {
+  if (!Array.isArray(samples) || samples.length < 3) return null;
+  if (!Number.isInteger(total) || total <= 0 || current >= total) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const dtSec = (last.t - first.t) / 1000;
+  const dc = last.c - first.c;
+  if (dtSec <= 0 || dc <= 0) return null;
+  return Math.max(0, Math.ceil((total - current) / (dc / dtSec)));
+}
+
+/** Format ETA seconds into a calm, rounded human-readable label. */
+export function formatEta(seconds) {
+  if (seconds === null || !Number.isFinite(seconds)) return 'Estimating...';
+  if (seconds <= 0) return 'Almost done...';
+  if (seconds < 15) return '< 15s left';
+  if (seconds < 60) return `~${Math.ceil(seconds / 5) * 5}s left`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s > 0 ? `~${m}m ${s}s left` : `~${m}m left`;
+}

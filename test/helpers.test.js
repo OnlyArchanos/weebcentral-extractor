@@ -14,7 +14,10 @@ import {
   getSubscriptionMatchState,
   resolveActiveViewTarget,
   computeLibraryStats,
-  filterAndSortSubscriptions
+  filterAndSortSubscriptions,
+  updateEtaSamples,
+  computeSmoothedEta,
+  formatEta
 } from '../public/helpers.js';
 
 test('Task 1.1: constants match spec', () => {
@@ -102,4 +105,26 @@ test('Task 1.2: filterAndSortSubscriptions handles queries, chips, sorts, and im
   assert.deepEqual(filterAndSortSubscriptions(subs, { sort: 'az', viewTarget: 'anilist' }).map((r) => r.index), [1, 3, 2, 0]);
   assert.deepEqual(filterAndSortSubscriptions(subs, { sort: 'score-asc', viewTarget: 'anilist' }).map((r) => r.index), [3, 0, 1, 2]);
   assert.equal(JSON.stringify(subs), before);
+});
+
+test('Task 1.3: rolling ETA helpers ignore stalls, cap window at 6, and format calmly', () => {
+  let s = [];
+  s = updateEtaSamples(s, 1000, 1);
+  s = updateEtaSamples(s, 2000, 1);
+  s = updateEtaSamples(s, Number.NaN, 2);
+  s = updateEtaSamples(s, 3000, -1);
+  assert.equal(s.length, 1);
+  s = updateEtaSamples(s, 3000, 2);
+  assert.equal(computeSmoothedEta(s, 2, 10), null);
+  s = updateEtaSamples(s, 5000, 3);
+  assert.equal(computeSmoothedEta(s, 3, 10), 14);
+  for (let i = 4; i <= 10; i++) s = updateEtaSamples(s, 5000 + (i - 3) * 2000, i);
+  assert.equal(s.length, 6);
+  assert.equal(s[0].c, 5);
+  assert.equal(formatEta(null), 'Estimating...');
+  assert.equal(formatEta(0), 'Almost done...');
+  assert.equal(formatEta(14), '< 15s left');
+  assert.equal(formatEta(16), '~20s left');
+  assert.equal(formatEta(60), '~1m left');
+  assert.equal(formatEta(125), '~2m 5s left');
 });
