@@ -620,7 +620,7 @@ async function loadCompletedSession(sessionId) {
     state.isExtracting = false;
     updateUIState('success');
     displayResults(false);
-    showNotification(`${state.subscriptions.length} subscriptions extracted. Happy now?`, 'success');
+    showNotification(`${state.subscriptions.length} titles pulled. Don't get used to it.`, 'success');
   } catch (err) {
     state.isExtracting = false;
     updateUIState('error');
@@ -1236,7 +1236,7 @@ function showReviewModal(items, target = 'mangaupdates') {
 
 function finalizeEnrichment(target = 'mangaupdates') {
   syncActionButtons(); renderStats(); renderLibrary();
-  showNotification(`${target === 'anilist' ? 'AniList' : 'MangaUpdates'} verification complete. Ready when you are.`, 'success');
+  showNotification(`${target === 'anilist' ? 'AniList' : 'MangaUpdates'} matches ready. Go ahead and check them.`, 'success');
 }
 
 function updateUIState(uiState) {
