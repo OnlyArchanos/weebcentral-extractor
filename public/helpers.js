@@ -79,3 +79,137 @@ export function formatMediaKind(raw) {
     .toLowerCase()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
+
+/** Classify a subscription's match state for a verification target. */
+export function getSubscriptionMatchState(sub, target) {
+  if (!VALID_TARGETS.includes(target)) return 'pending';
+  const p = target === 'anilist' ? 'al' : 'mu';
+  const id = sub?.[`${p}_id`];
+
+  if (id === undefined) return 'pending';
+  if (!Number.isInteger(id) || id <= 0) return 'unmatched';
+
+  const matchType = sub?.[`${p}_match_type`];
+  const rawScore = sub?.[`${p}_score`];
+  const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : 0;
+
+  if (matchType !== 'exact' && score < REVIEW_SCORE_THRESHOLD) {
+    return 'review';
+  }
+  return 'matched';
+}
+
+/** Keep current view target if verified, otherwise prefer AniList then MangaUpdates. */
+export function resolveActiveViewTarget(enrichment, currentTarget) {
+  const alDone = enrichment?.anilist?.status === 'complete';
+  const muDone = enrichment?.mangaupdates?.status === 'complete';
+
+  if (currentTarget === 'anilist' && alDone) return 'anilist';
+  if (currentTarget === 'mangaupdates' && muDone) return 'mangaupdates';
+  if (alDone) return 'anilist';
+  if (muDone) return 'mangaupdates';
+  return null;
+}
+
+/** Aggregate library counts over the full subscription array. */
+export function computeLibraryStats(subscriptions = [], enrichment = {}, viewTarget = null) {
+  const list = Array.isArray(subscriptions) ? subscriptions : [];
+  const alComplete = enrichment?.anilist?.status === 'complete';
+  const muComplete = enrichment?.mangaupdates?.status === 'complete';
+  const activeTarget = resolveActiveViewTarget(enrichment, viewTarget);
+
+  const uniqueMalIds = new Set();
+  let alMatchedIds = 0;
+  let alMalEntries = 0;
+  let muMatchedIds = 0;
+  let activeMatched = 0;
+  let activeReview = 0;
+  let activeUnmatched = 0;
+
+  for (const sub of list) {
+    if (Number.isInteger(sub?.al_id) && sub.al_id > 0) alMatchedIds++;
+    if (Number.isInteger(sub?.al_id_mal) && sub.al_id_mal > 0) {
+      alMalEntries++;
+      uniqueMalIds.add(sub.al_id_mal);
+    }
+    if (Number.isInteger(sub?.mu_id) && sub.mu_id > 0) muMatchedIds++;
+
+    if (activeTarget) {
+      const state = getSubscriptionMatchState(sub, activeTarget);
+      if (state === 'matched') activeMatched++;
+      else if (state === 'review') activeReview++;
+      else if (state === 'unmatched') activeUnmatched++;
+    }
+  }
+
+  return {
+    total: list.length,
+    alComplete,
+    muComplete,
+    alMatchedIds,
+    alMalUnique: uniqueMalIds.size,
+    alMalEntries,
+    muMatchedIds,
+    activeTarget,
+    activeMatched,
+    activeReview,
+    activeUnmatched
+  };
+}
+
+/** Filter and sort subscriptions without mutating input, preserving original indices. */
+export function filterAndSortSubscriptions(subscriptions = [], opts = {}) {
+  const list = Array.isArray(subscriptions) ? subscriptions : [];
+  const q = String(opts?.query ?? '').trim().toLowerCase();
+  const filter = VALID_FILTERS.includes(opts?.filter) ? opts.filter : 'all';
+  const sort = VALID_SORTS.includes(opts?.sort) ? opts.sort : 'original';
+  const viewTarget = VALID_TARGETS.includes(opts?.viewTarget) ? opts.viewTarget : null;
+
+  let rows = list.map((sub, index) => ({ sub, index }));
+
+  if (q.length > 0) {
+    rows = rows.filter(({ sub }) => {
+      const t1 = String(sub?.title ?? '').toLowerCase();
+      const t2 = String(sub?.al_title ?? '').toLowerCase();
+      const t3 = String(sub?.mu_title ?? '').toLowerCase();
+      return t1.includes(q) || t2.includes(q) || t3.includes(q);
+    });
+  }
+
+  if (filter === 'mal') {
+    rows = rows.filter(({ sub }) => Number.isInteger(sub?.al_id_mal) && sub.al_id_mal > 0);
+  } else if (filter !== 'all' && viewTarget) {
+    rows = rows.filter(({ sub }) => getSubscriptionMatchState(sub, viewTarget) === filter);
+  }
+
+  if (sort === 'az') {
+    rows.sort(
+      (a, b) =>
+        String(a.sub?.title ?? '').localeCompare(String(b.sub?.title ?? ''), undefined, {
+          sensitivity: 'base'
+        }) || a.index - b.index
+    );
+  } else if (sort === 'za') {
+    rows.sort(
+      (a, b) =>
+        String(b.sub?.title ?? '').localeCompare(String(a.sub?.title ?? ''), undefined, {
+          sensitivity: 'base'
+        }) || a.index - b.index
+    );
+  } else if (sort === 'score-asc' && viewTarget) {
+    const p = viewTarget === 'anilist' ? 'al' : 'mu';
+    const keyOf = (sub) => {
+      const st = getSubscriptionMatchState(sub, viewTarget);
+      if (st === 'matched' || st === 'review') {
+        const s = sub?.[`${p}_score`];
+        return typeof s === 'number' && Number.isFinite(s) ? s : 0;
+      }
+      return Infinity;
+    };
+    rows.sort((a, b) => keyOf(a.sub) - keyOf(b.sub) || a.index - b.index);
+  } else {
+    rows.sort((a, b) => a.index - b.index);
+  }
+
+  return rows;
+}
