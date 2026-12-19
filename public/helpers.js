@@ -72,7 +72,7 @@ export function truncateUserId(userId) {
 
 /** Format AniList/MangaUpdates media formats cleanly for display. */
 export function formatMediaKind(raw) {
-  if (!raw || typeof raw !== 'string') return 'Manga';
+  if (!raw || typeof raw !== 'string' || !raw.trim()) return 'Manga';
   if (MEDIA_KIND_LABELS[raw]) return MEDIA_KIND_LABELS[raw];
   return raw
     .replace(/_/g, ' ')
