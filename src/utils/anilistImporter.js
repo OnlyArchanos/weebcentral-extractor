@@ -28,7 +28,7 @@ mutation ($mediaId: Int) {
  * Existing entries in any list status are always skipped.
  */
 export async function importToAniList(subscriptions = [], accessToken, onProgress, options = {}) {
-  const { fetchImpl = globalThis.fetch, sleepImpl = defaultDelay, delayMs = 1_100 } = options;
+  const { fetchImpl = globalThis.fetch, sleepImpl = defaultDelay, delayMs = 2_100 } = options;
 
   if (!accessToken || typeof accessToken !== 'string') {
     throw new OAuthExpiredError('Missing AniList access token.');
@@ -72,7 +72,10 @@ export async function importToAniList(subscriptions = [], accessToken, onProgres
       data = {};
     }
 
-    if (Array.isArray(data?.errors) && data.errors.some((e) => e?.status === 401)) {
+    const isAniListAuthError = (err) =>
+      err?.status === 401 ||
+      ((err?.status === 400 || err?.status == null) && /invalid token/i.test(String(err?.message ?? '')));
+    if (Array.isArray(data?.errors) && data.errors.some(isAniListAuthError)) {
       throw new OAuthExpiredError();
     }
     return { res, data };

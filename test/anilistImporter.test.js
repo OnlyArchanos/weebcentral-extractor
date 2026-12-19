@@ -193,3 +193,58 @@ test('importToAniList throws UpstreamHttpError and sends zero mutations when Med
     assert.equal(mutCalls, 0);
   }
 });
+
+test('importToAniList defaults to 2100ms pacing and treats AniList HTTP 400 Invalid token as OAuthExpiredError', async () => {
+  const sleeps = [];
+  const res = await importToAniList(
+    [{ title: 'One', al_id: 1 }, { title: 'Two', al_id: 2 }],
+    'tok_live',
+    null,
+    {
+      sleepImpl: async (ms) => sleeps.push(ms),
+      fetchImpl: async (_u, init) => {
+        const { query, variables } = JSON.parse(init.body);
+        if (query.includes('Viewer')) return mockRes({ data: { Viewer: { id: 1 } } });
+        if (query.includes('MediaListCollection')) return mockRes({ data: { MediaListCollection: { lists: [] } } });
+        return mockRes({ data: { SaveMediaListEntry: { id: variables.mediaId, mediaId: variables.mediaId, status: 'CURRENT' } } });
+      }
+    }
+  );
+  assert.deepEqual(res, { total: 2, added: 2, skipped: 0, failed: 0 });
+  assert.deepEqual(sleeps, [2100]);
+
+  const invalidTokenBody = { data: null, errors: [{ message: 'Invalid token', status: 400 }] };
+
+  // Viewer call returning HTTP 400 Invalid token
+  await assert.rejects(
+    () =>
+      importToAniList([{ title: 'A', al_id: 1 }], 'tok_bad', null, {
+        delayMs: 0,
+        sleepImpl: async () => {},
+        fetchImpl: async () => mockRes(invalidTokenBody, 400)
+      }),
+    OAuthExpiredError
+  );
+
+  // Mid-import mutation returning HTTP 400 Invalid token preserves err.progress
+  let writes = 0;
+  let caught;
+  try {
+    await importToAniList([{ title: 'A', al_id: 1 }, { title: 'B', al_id: 2 }], 'tok_exp', null, {
+      delayMs: 0,
+      sleepImpl: async () => {},
+      fetchImpl: async (_u, init) => {
+        const { query } = JSON.parse(init.body);
+        if (query.includes('Viewer')) return mockRes({ data: { Viewer: { id: 1 } } });
+        if (query.includes('MediaListCollection')) return mockRes({ data: { MediaListCollection: { lists: [] } } });
+        writes++;
+        if (writes === 1) return mockRes({ data: { SaveMediaListEntry: { id: 1 } } });
+        return mockRes(invalidTokenBody, 400);
+      }
+    });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof OAuthExpiredError);
+  assert.deepEqual(caught.progress, { current: 1, total: 2, added: 1, skipped: 0, failed: 0 });
+});

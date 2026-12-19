@@ -5,7 +5,7 @@ import { RateLimitError, UpstreamBlockedError } from './errors.js';
 import log, { divider } from './logger.js';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
-const ANILIST_DELAY_MS = 900;
+const ANILIST_DELAY_MS = 2_100;
 const SEARCH_QUERY = `
 query ($search: String) {
   Page(page: 1, perPage: 10) {
@@ -109,20 +109,31 @@ export async function fetchBestAniListMatch(title, options = {}) {
     let bestMatch = null;
     let highestScore = 0;
     let bestWasExactBase = false;
+    let bestWasPrimaryExact = false;
+    let synonymOnlyExactCount = 0;
 
     for (const media of mediaList) {
       if (!media || !Number.isInteger(media.id) || media.id <= 0) continue;
 
-      const candidates = [
+      const primaryCandidates = [
         media.title?.english,
         media.title?.romaji,
-        media.title?.native,
-        ...(Array.isArray(media.synonyms) ? media.synonyms : [])
+        media.title?.native
       ].filter((c) => typeof c === 'string' && c.trim());
 
-      const isExactBase =
+      const synonymCandidates = (Array.isArray(media.synonyms) ? media.synonyms : [])
+        .filter((c) => typeof c === 'string' && c.trim());
+
+      const candidates = [...primaryCandidates, ...synonymCandidates];
+
+      const isPrimaryExact =
         Boolean(normalizedSearch) &&
-        candidates.some((candidate) => normalizeAlphanumeric(candidate) === normalizedSearch);
+        primaryCandidates.some((candidate) => normalizeAlphanumeric(candidate) === normalizedSearch);
+      const isSynonymExact =
+        !isPrimaryExact &&
+        Boolean(normalizedSearch) &&
+        synonymCandidates.some((candidate) => normalizeAlphanumeric(candidate) === normalizedSearch);
+      const isExactBase = isPrimaryExact || isSynonymExact;
 
       let score = isExactBase
         ? 1.0
@@ -139,12 +150,29 @@ export async function fetchBestAniListMatch(title, options = {}) {
       }
 
       const isBetterScore = score > highestScore;
-      const isMalTieBreak = bestMatch !== null && score === highestScore && Boolean(media.idMal) && !bestMatch.idMal;
+      const isTie = bestMatch !== null && score === highestScore;
+      const isMalTieBreak = isTie && Boolean(media.idMal) && !bestMatch.idMal;
+      const isPrimaryTieBreak =
+        isTie &&
+        Boolean(media.idMal) === Boolean(bestMatch.idMal) &&
+        isPrimaryExact &&
+        !bestWasPrimaryExact;
 
-      if (isBetterScore || isMalTieBreak) {
+      if (isBetterScore) {
         highestScore = score;
         bestMatch = media;
         bestWasExactBase = isExactBase;
+        bestWasPrimaryExact = isPrimaryExact;
+        synonymOnlyExactCount = isSynonymExact ? 1 : 0;
+      } else if (isTie) {
+        if (isSynonymExact) {
+          synonymOnlyExactCount++;
+        }
+        if (isMalTieBreak || isPrimaryTieBreak) {
+          bestMatch = media;
+          bestWasExactBase = isExactBase;
+          bestWasPrimaryExact = isPrimaryExact;
+        }
       }
     }
 
@@ -153,8 +181,12 @@ export async function fetchBestAniListMatch(title, options = {}) {
       return null;
     }
 
-    const clampedScore = Math.min(1.0, Math.max(0, highestScore));
-    const matchType = bestWasExactBase && clampedScore >= 0.99 ? 'exact' : 'fuzzy';
+    const isAmbiguousSynonymMatch =
+      bestWasExactBase && !bestWasPrimaryExact && synonymOnlyExactCount >= 2;
+    const clampedScore = isAmbiguousSynonymMatch
+      ? Math.min(0.85, Math.max(0, highestScore))
+      : Math.min(1.0, Math.max(0, highestScore));
+    const matchType = bestWasExactBase && !isAmbiguousSynonymMatch && clampedScore >= 0.99 ? 'exact' : 'fuzzy';
     const result = formatAniListResult(bestMatch, title, clampedScore, matchType);
 
     await store.setCachedMatch(title, result, 'anilist');

@@ -221,3 +221,86 @@ test('Phase 3 matrix: AniList enricher scoring, format penalties, idMal tie-brea
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('fetchBestAniListMatch paces requests at 2100ms, prefers primary title on ties, and flags ambiguous synonym-only ties as fuzzy (0.85)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-al-live-fix-'));
+  const realNow = Date.now;
+  try {
+    await store.initStore({ mongoUri: '', cacheFilePath: path.join(dir, 'mu.json') });
+
+    // 1. Default rate-limit pacing >= 2100ms (matches AniList live x-ratelimit-limit: 30/min)
+    Date.now = () => 1_000_000;
+    const sleeps = [];
+    const sleepImpl = async (ms) => sleeps.push(ms);
+    await fetchBestAniListMatch('Pace Test One', {
+      store,
+      sleepImpl,
+      fetchImpl: async () => gqlRes([])
+    });
+    await fetchBestAniListMatch('Pace Test Two', {
+      store,
+      sleepImpl,
+      fetchImpl: async () => gqlRes([])
+    });
+    assert.deepEqual(sleeps, [2100]);
+
+    // 2. Primary title exact match beats synonym-only exact match when score and idMal presence tie
+    const primaryWin = await fetchBestAniListMatch('Exact Primary', {
+      store,
+      sleepImpl: async () => {},
+      fetchImpl: async () =>
+        gqlRes([
+          {
+            id: 111, idMal: 1110,
+            title: { romaji: 'Other Series Side Story' },
+            synonyms: ['Exact Primary'],
+            format: 'MANGA'
+          },
+          {
+            id: 222, idMal: 2220,
+            title: { english: 'Exact Primary', romaji: 'Exact Primary' },
+            synonyms: [],
+            format: 'MANGA'
+          }
+        ])
+    });
+    assert.equal(primaryWin.id, 222);
+    assert.equal(primaryWin.al_match_type, 'exact');
+    assert.equal(primaryWin.al_score, 1);
+
+    // 3. Multiple MANGA entries sharing only a generic synonym (like live Re:Zero) drop to fuzzy/0.85 for review (< 0.9)
+    const ambig = await fetchBestAniListMatch('Re:Zero', {
+      store,
+      sleepImpl: async () => {},
+      fetchImpl: async () =>
+        gqlRes([
+          {
+            id: 85737, idMal: 74697,
+            title: { english: 'Re:ZERO -Starting Life in Another World-' },
+            synonyms: ['ReZero'],
+            format: 'NOVEL'
+          },
+          {
+            id: 85814, idMal: 80719,
+            title: { english: 'Re:ZERO -Starting Life in Another World- Chapter 2: A Week at the Mansion' },
+            synonyms: ['ReZero'],
+            format: 'MANGA'
+          },
+          {
+            id: 112218, idMal: 124470,
+            title: { english: 'Re:ZERO -Starting Life in Another World- Chapter 4' },
+            synonyms: ['ReZero'],
+            format: 'MANGA'
+          }
+        ])
+    });
+    assert.equal(ambig.id, 85814);
+    assert.equal(ambig.al_match_type, 'fuzzy');
+    assert.equal(ambig.al_score, 0.85);
+    assert.ok(ambig.al_score < 0.9);
+  } finally {
+    Date.now = realNow;
+    await store.closeStore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
