@@ -43,6 +43,7 @@ const state = {
 const elements = {
   siteHeader: document.getElementById('siteHeader'),
   themeToggle: document.getElementById('themeToggle'),
+  heroSection: document.getElementById('heroSection'),
   form: document.getElementById('extractForm'),
   urlInput: document.getElementById('profileUrl'),
   clearUrlBtn: document.getElementById('clearUrlBtn'),
@@ -409,6 +410,7 @@ function startOver() {
   elements.subscriptionsList.replaceChildren();
   elements.libraryEmpty?.classList.add('hidden');
   elements.resultsSection.classList.add('hidden');
+  elements.heroSection?.classList.remove('collapsed');
   elements.step2Group.classList.add('hidden');
   elements.loadMoreBar?.classList.add('hidden');
   elements.viewTargetToggle?.classList.add('hidden');
@@ -458,12 +460,24 @@ function syncActionButtons() {
   if (elements.downloadMalXmlBtn) {
     elements.downloadMalXmlBtn.disabled = !alComplete || alMalUnique === 0;
     const sub = elements.downloadMalXmlBtn.querySelector('.label-secondary');
-    if (sub) sub.textContent = alComplete && alMalUnique === 0 ? '0 entries with MAL IDs' : 'For MyAnimeList & Mangafire (.xml)';
+    if (sub) {
+      sub.textContent = !alComplete
+        ? 'For MyAnimeList & Mangafire (.xml)'
+        : alMalUnique === 0
+          ? '0 entries with MAL IDs'
+          : `${alMalUnique} unique MAL ID${alMalUnique === 1 ? '' : 's'} • MyAnimeList & Mangafire (.xml)`;
+    }
   }
   if (elements.downloadMuTxtBtn) {
     elements.downloadMuTxtBtn.disabled = !muComplete || muMatchedIds === 0;
     const sub = elements.downloadMuTxtBtn.querySelector('.label-secondary');
-    if (sub) sub.textContent = muComplete && muMatchedIds === 0 ? '0 matched MangaUpdates links' : 'For Comix (.txt file)';
+    if (sub) {
+      sub.textContent = !muComplete
+        ? 'For Comix (.txt file)'
+        : muMatchedIds === 0
+          ? '0 matched MangaUpdates links'
+          : `${muMatchedIds} matched link${muMatchedIds === 1 ? '' : 's'} • Comix (.txt)`;
+    }
   }
   const plainBtn = document.querySelector('.btn-export[data-file="plainTxt"]');
   if (plainBtn) plainBtn.disabled = state.subscriptions.length === 0;
@@ -540,6 +554,7 @@ async function handleExtract(e) {
   stopImportPolling();
   removeStorage(sessionStorage, SESSION_STORAGE_KEY);
   elements.resultsSection.classList.add('hidden');
+  elements.heroSection?.classList.remove('collapsed');
   updateUIState('extracting');
 
   try {
@@ -637,6 +652,7 @@ function displayResults(skipScroll = false) {
   if (elements.librarySearch) elements.librarySearch.value = state.searchQuery;
   if (elements.librarySort) elements.librarySort.value = state.sort;
   elements.resultsSection.classList.remove('hidden');
+  elements.heroSection?.classList.add('collapsed');
   elements.step1Group.classList.remove('hidden');
   syncActionButtons();
   renderStats();
@@ -1187,6 +1203,16 @@ function showReviewModal(items, target = 'mangaupdates') {
         cue.textContent = 'check'; scoreCell.appendChild(cue);
       }
       div.append(cb, titleCell, arrowCell, matchCell, scoreCell);
+      div.addEventListener('click', (ev) => {
+        let node = ev.target;
+        while (node && node !== div) {
+          if (node === cb || node.tagName === 'A') return;
+          node = node.parentNode;
+        }
+        cb.checked = !cb.checked;
+        checkedState.set(item.index, cb.checked);
+        updateCounters();
+      });
       frag.appendChild(div);
     }
     elements.reviewList.replaceChildren(frag);

@@ -655,3 +655,54 @@ test('Phase 3 matrix: real app.js behavioral DOM tests (150 cases)', async (t) =
     }
   }
 });
+
+test('polish: hero collapses on results, Step 2 shows live counts, and review row click toggles checkbox', async () => {
+  let alCompleted = false;
+  const env = await bootApp({
+    savedSessionId: UUID_1,
+    fetchImpl: async (url) => {
+      if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ anilistOAuthEnabled: true }) };
+      if (url.includes('?summary=1')) {
+        alCompleted = true;
+        return { ok: true, status: 200, json: async () => ({ enrichment: { anilist: { status: 'complete' }, mangaupdates: { status: 'complete' } } }) };
+      }
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          sessionId: UUID_1, userId: 'u', status: 'complete',
+          subscriptions: mkSubs(12, true, true),
+          enrichment: {
+            anilist: { status: alCompleted ? 'complete' : 'enriching', current: alCompleted ? 12 : 10, total: 12 },
+            mangaupdates: { status: 'complete', current: 12, total: 12 }
+          },
+          import: { anilist: { status: 'idle' } }
+        })
+      };
+    }
+  });
+
+  // Hero collapses once results are displayed and restores on startOver
+  assert.equal(env.byId.get('heroSection').classList.contains('collapsed'), true);
+
+  // Step 2 button sub-labels display live counts when verified
+  await env.tickIntervals(); // AniList completes -> opens review modal
+  assert.equal(env.byId.get('reviewModal').classList.contains('hidden'), false);
+  const firstRow = env.byId.get('reviewList').querySelector('.review-item');
+  const cb = firstRow.querySelector('input');
+  const titleCell = firstRow.querySelector('.title-cell');
+  const matchLink = firstRow.querySelector('a');
+  assert.equal(cb.checked, true);
+  titleCell.click();
+  assert.equal(cb.checked, false);
+  assert.match(env.byId.get('confirmReviewBtn').textContent, /Reject 1/);
+  if (matchLink) {
+    firstRow.dispatchEvent({ type: 'click', target: matchLink });
+    assert.equal(cb.checked, false);
+  }
+  env.byId.get('reviewModalClose').click();
+  assert.match(env.byId.get('downloadMalXmlBtn').querySelector('.label-secondary').textContent, /^\d+ unique MAL IDs? •/);
+  assert.match(env.byId.get('downloadMuTxtBtn').querySelector('.label-secondary').textContent, /^\d+ matched links? •/);
+
+  env.byId.get('startOverBtn').click();
+  assert.equal(env.byId.get('heroSection').classList.contains('collapsed'), false);
+});
