@@ -203,6 +203,7 @@ function setupEventListeners() {
       state.viewTarget = next;
       if (next === 'mangaupdates' && state.filter === 'mal') state.filter = 'all';
       state.visibleLimit = PAGE_SIZE;
+      syncActionButtons();
       renderStats();
       renderLibrary();
     });
